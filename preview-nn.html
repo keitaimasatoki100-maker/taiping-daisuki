@@ -394,6 +394,8 @@
                 </div>
             </div>
 
+            <div id="res-habit-box" class="hidden my-3 px-4 py-3 bg-violet-50 border border-violet-200 rounded-2xl text-sm font-bold text-violet-800"></div>
+
             <div class="flex gap-3">
                 <button id="res-retry-btn" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2.5 rounded-xl transition">
                     <i class="fa-solid fa-rotate-right mr-1"></i>もう一度
@@ -1250,6 +1252,258 @@
             return WORD_DATA[courseId] || WORD_DATA['aiueo'];
         }
 
+        // 🎯 苦手とっくん: タイピングのくせを記録し、苦手なパターンを優先して出題する
+        // 記録は専用キー typing_rush_habits に保存し、既存の typing_rush_state には一切触れない
+        const TOKKUN_COURSE_ID = 'nigate_tokkun';
+        const TOKKUN_NAME = '<ruby>苦<rt>にが</rt></ruby><ruby>手<rt>て</rt></ruby>とっくん';
+        const HABITS_KEY = 'typing_rush_habits';
+        const HABIT_PATTERNS = [
+            { id: 'shi', label: '「し」' },
+            { id: 'chi', label: '「ち」' },
+            { id: 'tsu', label: '「つ」' },
+            { id: 'fu', label: '「ふ」' },
+            { id: 'ji', label: '「じ」' },
+            { id: 'sokuon', label: '小さい「っ」' },
+            { id: 'youon', label: '「しゃ」などの組み合わせ' },
+            { id: 'nn', label: '「ん」' }
+        ];
+
+        let habits = { v: 1, patterns: {}, words: {}, totalWords: 0, sumMsPerKey: 0 };
+
+        function loadHabits() {
+            try {
+                const saved = localStorage.getItem(HABITS_KEY);
+                if (saved) {
+                    const parsed = safeJsonParse(saved, null);
+                    if (parsed && typeof parsed === 'object') {
+                        habits = { v: 1, patterns: {}, words: {}, totalWords: 0, sumMsPerKey: 0, ...parsed };
+                    }
+                }
+            } catch (e) {}
+            if (!habits.patterns || typeof habits.patterns !== 'object') habits.patterns = {};
+            if (!habits.words || typeof habits.words !== 'object') habits.words = {};
+            if (typeof habits.totalWords !== 'number') habits.totalWords = 0;
+            if (typeof habits.sumMsPerKey !== 'number') habits.sumMsPerKey = 0;
+        }
+
+        function saveHabits() {
+            try {
+                localStorage.setItem(HABITS_KEY, JSON.stringify(habits));
+            } catch (e) {}
+        }
+
+        // かなノード（1モーラ）がどの苦手パターンに当たるかを返す
+        function patternsForNode(node) {
+            const kana = node.kana || '';
+            if (kana.charAt(0) === 'っ') return ['sokuon'];
+            if (kana.length === 2) {
+                const ids = ['youon'];
+                const first = kana.charAt(0);
+                if (first === 'し') ids.push('shi');
+                if (first === 'ち') ids.push('chi');
+                if (first === 'じ') ids.push('ji');
+                if (first === 'ふ') ids.push('fu');
+                return ids;
+            }
+            const singleMap = { 'し': 'shi', 'ち': 'chi', 'つ': 'tsu', 'ふ': 'fu', 'じ': 'ji', 'ん': 'nn', 'っ': 'sokuon' };
+            return singleMap[kana] ? [singleMap[kana]] : [];
+        }
+
+        function habitPatternRec(id) {
+            if (!habits.patterns[id]) habits.patterns[id] = { miss: 0, ok: 0, streak: 0 };
+            return habits.patterns[id];
+        }
+
+        function recordNodeMiss(node) {
+            patternsForNode(node).forEach(id => {
+                const rec = habitPatternRec(id);
+                rec.miss++;
+                rec.streak = 0;
+                if (!game.patternMiss) game.patternMiss = {};
+                game.patternMiss[id] = (game.patternMiss[id] || 0) + 1;
+            });
+        }
+
+        function recordNodeOk(node) {
+            patternsForNode(node).forEach(id => {
+                const rec = habitPatternRec(id);
+                rec.ok++;
+                rec.streak++;
+            });
+        }
+
+        function recordWordComplete() {
+            if (!game.currWord) return;
+            const w = game.currWord;
+            const key = w[0] + '|' + w[1];
+            const keyCount = (game.nodes || []).reduce((s, n) => s + (n.matchedOpt || n.options[0]).length, 0);
+            const ms = Math.max(Date.now() - (game.wordStart || Date.now()), 1);
+            const msPerKey = keyCount > 0 ? ms / keyCount : ms;
+
+            let rec = habits.words[key];
+            if (!rec) {
+                rec = habits.words[key] = { w: [w[0], w[1], w[2] || null], miss: 0, slow: 0, ok: 0, streak: 0, best: 0 };
+            }
+            if (game.wordMissed) {
+                rec.miss++;
+                rec.streak = 0;
+            } else {
+                rec.ok++;
+                rec.streak++;
+            }
+            if (!rec.best || msPerKey < rec.best) rec.best = Math.round(msPerKey);
+            // 自分の平均よりずっと遅かった単語は「ゆっくり」として記録する
+            if (habits.totalWords >= 8) {
+                const avg = habits.sumMsPerKey / habits.totalWords;
+                if (avg > 0 && msPerKey > avg * 1.5) rec.slow++;
+            }
+            habits.totalWords++;
+            habits.sumMsPerKey += msPerKey;
+            pruneHabitWords();
+            saveHabits();
+        }
+
+        function pruneHabitWords() {
+            const keys = Object.keys(habits.words);
+            if (keys.length <= 300) return;
+            keys.map(k => ({ k, s: wordWeakScore(habits.words[k]) }))
+                .sort((a, b) => a.s - b.s)
+                .slice(0, keys.length - 300)
+                .forEach(x => delete habits.words[x.k]);
+        }
+
+        // 苦手スコア: ミス率×ミス回数。連続正解が続くと弱まっていく（克服したら卒業）
+        function patternWeakScore(rec) {
+            const total = (rec.miss || 0) + (rec.ok || 0);
+            if (total < 3 || !rec.miss) return 0;
+            let score = (rec.miss / total) * Math.min(rec.miss, 10);
+            if (rec.streak >= 5) score *= Math.max(0, 1 - (rec.streak - 4) * 0.25);
+            return score;
+        }
+
+        function wordWeakScore(rec) {
+            let score = (rec.miss || 0) * 2 + (rec.slow || 0) * 1.5;
+            if (rec.streak >= 3) return 0;
+            if (rec.streak === 2) score *= 0.5;
+            return score;
+        }
+
+        function getWeakPatterns() {
+            return HABIT_PATTERNS
+                .map(def => {
+                    const rec = habits.patterns[def.id];
+                    if (!rec) return null;
+                    const score = patternWeakScore(rec);
+                    return score > 0 ? { id: def.id, label: def.label, score, rec } : null;
+                })
+                .filter(Boolean)
+                .sort((a, b) => b.score - a.score);
+        }
+
+        function buildTokkunWords() {
+            const picked = [];
+            const seen = new Set();
+            const pushWord = (w) => {
+                if (!w) return;
+                const k = w[0] + '|' + w[1];
+                if (seen.has(k)) return;
+                seen.add(k);
+                picked.push(w[2] ? [w[0], w[1], w[2]] : [w[0], w[1]]);
+            };
+
+            const weak = getWeakPatterns();
+            if (weak.length > 0) {
+                // 1. 実際に つまずいた・ゆっくりだった単語を優先
+                Object.values(habits.words)
+                    .filter(r => wordWeakScore(r) > 0)
+                    .sort((a, b) => wordWeakScore(b) - wordWeakScore(a))
+                    .forEach(r => pushWord(r.w));
+
+                // 2. 苦手パターンを含む単語を全ドリルから集める
+                const patScore = {};
+                weak.forEach(w => { patScore[w.id] = w.score; });
+                const cands = [];
+                Object.keys(WORD_DATA).forEach(cid => {
+                    WORD_DATA[cid].forEach(w => {
+                        const nodes = buildKanaNodes(w[2] || w[1]);
+                        const pset = new Set();
+                        nodes.forEach(n => patternsForNode(n).forEach(p => { if (patScore[p]) pset.add(p); }));
+                        let s = 0;
+                        pset.forEach(p => { s += patScore[p]; });
+                        if (s > 0) cands.push({ w, s });
+                    });
+                });
+                cands.sort((a, b) => b.s - a.s);
+                for (const c of cands) {
+                    if (picked.length >= 14) break;
+                    pushWord(c.w);
+                }
+            }
+
+            // 記録がまだ無い・少ない子には れんしゅう系の基本問題を出す
+            if (picked.length < 8) {
+                ['sokuon_youon', 'romaji_train', 'aiueo', 'dakuon_handakuon'].forEach(cid => {
+                    (WORD_DATA[cid] || []).forEach(w => {
+                        if (picked.length < 12) pushWord(w);
+                    });
+                });
+            }
+            return picked;
+        }
+
+        function tokkunHintText() {
+            const weak = getWeakPatterns();
+            if (weak.length > 0) {
+                return `いまは ${weak[0].label} が ゆっくりかも？？ とっくんしてみよう！`;
+            }
+            if (habits.totalWords > 0) {
+                return '苦手は見つかっていないよ。この調子でがんばろう！';
+            }
+            return 'プレーすると、きみの苦手が分かってくるよ！';
+        }
+
+        function buildTokkunSection() {
+            const section = document.createElement('div');
+            section.className = 'bg-gradient-to-r from-violet-50 to-fuchsia-50 rounded-2xl p-4 shadow-sm border border-violet-200 mb-4';
+
+            const header = document.createElement('div');
+            header.className = 'flex items-center gap-2 mb-3 font-extrabold text-base sm:text-lg text-violet-700';
+            header.innerHTML = `<i class="fa-solid fa-dumbbell text-violet-500"></i> とっくん`;
+            section.appendChild(header);
+
+            const isSelected = state.selectedCourse === TOKKUN_COURSE_ID;
+            const highScore = state.highScores[TOKKUN_COURSE_ID] || 0;
+            const playCount = state.coursePlayCounts[TOKKUN_COURSE_ID] || 0;
+
+            const card = document.createElement('div');
+            card.dataset.courseId = TOKKUN_COURSE_ID;
+            card.className = `px-3 py-2 rounded-xl border transition cursor-pointer flex items-center justify-between min-h-[36px] ${
+                isSelected
+                    ? 'bg-violet-500 text-white border-violet-600 shadow-md font-bold'
+                    : 'bg-white hover:bg-violet-50 border-violet-200 text-slate-700 hover:border-violet-300 shadow-sm'
+            }`;
+            card.onclick = () => {
+                sound.playTick();
+                state.selectedCourse = TOKKUN_COURSE_ID;
+                saveState();
+                renderCategories();
+            };
+
+            const badgeHtml = playCount > 0
+                ? `<span class="${isSelected ? 'text-violet-100' : 'text-amber-500'} font-bold whitespace-nowrap"><i class="fa-solid fa-crown mr-0.5"></i>${highScore}</span>`
+                : `<span class="${isSelected ? 'text-violet-100' : 'text-violet-500'} font-bold whitespace-nowrap"><i class="fa-solid fa-star mr-0.5"></i>おすすめ</span>`;
+
+            card.innerHTML = `
+                <span class="text-sm sm:text-base font-extrabold truncate mr-1.5 flex-1 text-left leading-tight">
+                    🎯 ${renderRubyTitle(TOKKUN_NAME)}
+                    <span class="block text-[11px] sm:text-xs font-bold ${isSelected ? 'text-violet-100' : 'text-slate-500'}">${tokkunHintText()}</span>
+                </span>
+                <span class="flex-shrink-0 text-[10px] sm:text-xs leading-none">${badgeHtml}</span>
+            `;
+            section.appendChild(card);
+            return section;
+        }
+
         let state = {
             unlockedCourses: [...DEFAULT_UNLOCKED],
             coursePlayCounts: {},
@@ -1378,6 +1632,7 @@
             }
 
             if (state.viewMode === 'categories') {
+                container.appendChild(buildTokkunSection());
                 COURSE_CATEGORIES.forEach(cat => {
                     const section = document.createElement('div');
                     section.className = 'bg-white/80 rounded-2xl p-4 shadow-sm border border-slate-100 mb-4';
@@ -1676,6 +1931,8 @@
 
             game.nodes = buildKanaNodes(typingTarget);
             game.nodeIndex = 0;
+            game.wordStart = Date.now();
+            game.wordMissed = false;
 
             updateRomajiDisplay();
         }
@@ -1694,7 +1951,8 @@
             timerBox.className = 'text-sky-600 bg-sky-50 px-2.5 py-1 rounded-lg border border-sky-200 transition-colors';
 
             game.courseId = state.selectedCourse;
-            const courseWords = getCourseWords(state.selectedCourse);
+            const courseWords = state.selectedCourse === TOKKUN_COURSE_ID ? buildTokkunWords() : getCourseWords(state.selectedCourse);
+            game.patternMiss = {};
             game.words = [...courseWords].sort(() => Math.random() - 0.5);
             game.wordIndex = 0;
             game.score = 0;
@@ -1711,7 +1969,7 @@
             COURSE_CATEGORIES.forEach(cat => cat.courses.forEach(c => {
                 if (c.id === state.selectedCourse) courseObj = c;
             }));
-            document.getElementById('playing-course-title').innerHTML = courseObj ? renderRubyTitle(courseObj.name) : 'タイピング';
+            document.getElementById('playing-course-title').innerHTML = courseObj ? renderRubyTitle(courseObj.name) : (state.selectedCourse === TOKKUN_COURSE_ID ? renderRubyTitle(TOKKUN_NAME) : 'タイピング');
 
             const modal = document.getElementById('countdown-modal');
             const cdText = document.getElementById('countdown-text');
@@ -1804,6 +2062,7 @@
                 nextNode && nextNode.kana !== 'ん' &&
                 nextNode.options.every(opt => opt.startsWith('n'))) {
                 currentNode.matchedOpt = 'n';
+                if (!currentNode.hadMiss) recordNodeOk(currentNode);
                 game.nodeIndex += 1;
                 updateRomajiDisplay();
                 return key;
@@ -1822,6 +2081,7 @@
                 currentNode.userPos += 1;
 
                 if (currentNode.userPos >= validOpt.length) {
+                    if (!currentNode.hadMiss) recordNodeOk(currentNode);
                     game.nodeIndex += 1;
                     if (game.nodeIndex >= game.nodes.length) {
                         sound.playPingPong();
@@ -1829,6 +2089,7 @@
                         game.score += 10;
                         document.getElementById('game-score').textContent = game.score;
 
+                        recordWordComplete();
                         nextWord();
                         return null;
                     }
@@ -1845,6 +2106,7 @@
                 currentNode.options.includes(currentTyped) &&
                 canFinishNWithSingleN(game.nodes[game.nodeIndex + 1])) {
                 currentNode.matchedOpt = currentTyped;
+                if (!currentNode.hadMiss) recordNodeOk(currentNode);
                 game.nodeIndex += 1;
                 if (game.nodeIndex >= game.nodes.length) {
                     sound.playPingPong();
@@ -1852,6 +2114,7 @@
                     game.score += 10;
                     document.getElementById('game-score').textContent = game.score;
 
+                    recordWordComplete();
                     nextWord();
                 } else {
                     updateRomajiDisplay();
@@ -1861,6 +2124,9 @@
 
             sound.playMiss();
             game.missCount++;
+            currentNode.hadMiss = true;
+            game.wordMissed = true;
+            recordNodeMiss(currentNode);
 
             const expectedNext = (currentNode.matchedOpt || currentNode.options[0]).charAt(currentNode.userPos);
             if (expectedNext) {
@@ -1910,6 +2176,34 @@
             document.getElementById('res-wpm').textContent = `${wpm} キー/分`;
             document.getElementById('res-correct').textContent = game.correctCount;
             document.getElementById('res-miss').textContent = game.missCount;
+
+            // 🎯 苦手とっくんへの やさしいフィードバック
+            const habitBox = document.getElementById('res-habit-box');
+            if (habitBox) {
+                const missPats = Object.entries(game.patternMiss || {})
+                    .map(([id, count]) => {
+                        const def = HABIT_PATTERNS.find(d => d.id === id);
+                        return def ? { label: def.label, count } : null;
+                    })
+                    .filter(Boolean)
+                    .sort((a, b) => b.count - a.count);
+                let habitMsg = '';
+                if (missPats.length > 0) {
+                    habitMsg = `今日は ${missPats[0].label} で つまずいたかも？？ 「苦手とっくん」で れんしゅうできるよ！`;
+                } else if (courseId === TOKKUN_COURSE_ID) {
+                    const streakPat = HABIT_PATTERNS.find(d => (habits.patterns[d.id] || {}).streak >= 5);
+                    habitMsg = streakPat
+                        ? `${streakPat.label} が 速くなったね！すごい！`
+                        : 'ミスなしで できたね！すごい！';
+                }
+                if (habitMsg) {
+                    habitBox.textContent = habitMsg;
+                    habitBox.classList.remove('hidden');
+                } else {
+                    habitBox.classList.add('hidden');
+                }
+            }
+            saveHabits();
 
             const newRecBadge = document.getElementById('new-record-badge');
             if (isNewRecord) {
@@ -2224,7 +2518,7 @@
                     COURSE_CATEGORIES.forEach(cat => cat.courses.forEach(c => {
                         if (c.id === state.selectedCourse) courseObj = c;
                     }));
-                    document.getElementById('playing-course-title').innerHTML = courseObj ? renderRubyTitle(courseObj.name) : 'タイピング';
+                    document.getElementById('playing-course-title').innerHTML = courseObj ? renderRubyTitle(courseObj.name) : (state.selectedCourse === TOKKUN_COURSE_ID ? renderRubyTitle(TOKKUN_NAME) : 'タイピング');
 
                     if (game.currWord) {
                         const kanji = game.currWord[0];
@@ -2237,6 +2531,7 @@
 
         function mainInit() {
             loadState();
+            loadHabits();
             renderKeyboard();
             updateHeaderStats();
             renderDailyMessage();
