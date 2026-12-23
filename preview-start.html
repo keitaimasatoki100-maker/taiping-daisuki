@@ -1,0 +1,2265 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>タイピング★ラッシュ100</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/4.3.7/mqtt.min.js"></script>
+    <!-- WebRTC PeerJS for Ultra-Low Latency P2P Typing Sync -->
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;700;800;900&family=Zen+Maru+Gothic:wght@500;700;900&display=swap" rel="stylesheet">
+
+    <script type="module">
+        import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getDatabase, ref, set, onValue, push, onDisconnect, remove, update, get, child } 
+            from "https://www.gstatic.com/firebasejs/11.6.1/firebase-database.js";
+
+        // Expose RTDB globally for hybrid engine usage
+        window.initFirebaseRTDB = function(config) {
+            try {
+                if (!config || !config.projectId) return null;
+                const app = getApps().length === 0 ? initializeApp(config) : getApps()[0];
+                const dbUrl = config.databaseURL || `https://${config.projectId}-default-rtdb.firebaseio.com`;
+                const db = getDatabase(app, dbUrl);
+                window.rtdb = { db, ref, set, onValue, push, onDisconnect, remove, update, get, child };
+                return window.rtdb;
+            } catch(e) {
+                console.warn("Firebase RTDB Initialization Fallback:", e);
+                return null;
+            }
+        };
+    </script>
+
+    <style>
+        body {
+            font-family: 'M PLUS Rounded 1c', 'Zen Maru Gothic', sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        
+        /* Ruby positioning strictly over kanji - always visible without clipping */
+        ruby {
+            display: inline-flex;
+            flex-direction: column-reverse;
+            align-items: center;
+            vertical-align: bottom;
+            line-height: 1.25;
+            margin: 0 1.5px;
+        }
+
+        ruby rt {
+            font-size: 0.52em;
+            color: #0284c7;
+            font-weight: 800;
+            line-height: 1.1;
+            margin-bottom: 2px;
+            display: block;
+            text-align: center;
+            white-space: nowrap;
+        }
+
+        /* Ensure target word display never clips ruby or requires scrolling */
+        #target-display {
+            word-break: keep-all;
+            overflow-wrap: break-word;
+            line-height: 1.45;
+        }
+
+        .key-cap {
+            transition: all 0.08s ease;
+            box-shadow: 0 3px 0 #cbd5e1;
+        }
+        .key-cap:active, .key-cap.active {
+            transform: translateY(2px);
+            box-shadow: 0 1px 0 #cbd5e1;
+            color: white !important;
+        }
+
+        @keyframes pulse-zoom {
+            0% { transform: scale(0.5); opacity: 0; }
+            50% { transform: scale(1.2); opacity: 1; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+
+        .animate-pulse-zoom {
+            animation: pulse-zoom 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+        }
+
+        /* Custom scrollbar */
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f5f9;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-sky-100 via-indigo-50 to-pink-100 min-h-screen text-slate-800 flex flex-col">
+
+    <div id="toast-container" class="fixed top-4 left-1/2 transform -translate-x-1/2 z-50 pointer-events-none flex flex-col gap-2 w-full max-w-sm px-4"></div>
+
+    <div id="app" class="flex-1 flex flex-col max-w-6xl mx-auto w-full p-2 sm:p-4">
+        
+        <!-- TOP SCREEN -->
+        <div id="top-screen" class="flex-1 flex flex-col">
+            <header class="text-center py-3 bg-white/80 backdrop-blur rounded-2xl shadow-sm border border-white mb-3 px-4">
+                <h1 class="text-2xl sm:text-4xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-sky-500 via-indigo-600 to-pink-500 tracking-wider">
+                    タイピング★ラッシュ100
+                </h1>
+                
+                <div id="daily-message-box" class="mt-2 py-1.5 px-4 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-xs sm:text-sm font-bold shadow-inner inline-block max-w-2xl">
+                    <i class="fa-solid fa-wand-magic-sparkles text-amber-500 mr-1.5"></i>
+                    <span id="daily-message-text">読み込み中...</span>
+                </div>
+
+                <div class="mt-3 flex flex-wrap items-center justify-center gap-2 sm:gap-4 text-xs sm:text-sm font-bold text-slate-600">
+                    <div class="bg-sky-50 px-3 py-1 rounded-full border border-sky-200">
+                        <i class="fa-solid fa-unlock-keyhole text-sky-500 mr-1"></i><ruby>解<rt>かい</rt></ruby><ruby>放<rt>ほう</rt></ruby>コース: <span id="unlocked-count-text" class="text-sky-600">3</span>/100
+                    </div>
+                    <div class="bg-amber-50 px-3 py-1 rounded-full border border-amber-200">
+                        <i class="fa-solid fa-trophy text-amber-500 mr-1"></i><ruby>累<rt>るい</rt></ruby><ruby>計<rt>けい</rt></ruby>スコア: <span id="total-score-text" class="text-amber-600">0</span> pt
+                    </div>
+                    <div class="bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200">
+                        <i class="fa-solid fa-fire text-emerald-500 mr-1"></i><ruby>連<rt>れん</rt></ruby><ruby>続<rt>ぞく</rt></ruby>アクセス: <span id="streak-text" class="text-emerald-600">1</span> <ruby>日<rt>にち</rt></ruby>
+                    </div>
+                    <button id="open-settings-btn" class="bg-slate-100 hover:bg-slate-200 px-3.5 py-1 rounded-full transition text-slate-700 border border-slate-300 font-bold active:scale-95 flex items-center gap-1">
+                        <i class="fa-solid fa-gear text-slate-600"></i> <ruby>設<rt>せっ</rt></ruby><ruby>定<rt>てい</rt></ruby>
+                    </button>
+                </div>
+            </header>
+
+            <div class="bg-white/90 backdrop-blur p-2.5 rounded-2xl shadow-sm border border-white mb-3 flex flex-wrap items-center justify-center gap-2 sm:gap-3">
+                <button id="random-start-btn" class="bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-xs sm:text-sm px-3.5 py-2 rounded-2xl border border-amber-300 transition active:scale-95 flex items-center gap-1.5">
+                    <i class="fa-solid fa-dice text-amber-600"></i> おまかせ
+                </button>
+                <button id="view-toggle-btn" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm px-3.5 py-2 rounded-2xl border border-slate-300 transition active:scale-95 flex items-center gap-1.5">
+                    <i class="fa-solid fa-arrows-split-up-and-left text-indigo-500"></i> <ruby>表<rt>ひょう</rt></ruby><ruby>示<rt>じ</rt></ruby>きりかえ
+                </button>
+                <button id="open-stats-btn" class="bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-xs sm:text-sm px-3.5 py-2 rounded-2xl border border-amber-300 transition active:scale-95 flex items-center gap-1.5">
+                    <i class="fa-solid fa-chart-line text-amber-600"></i> <ruby>成<rt>せい</rt></ruby><ruby>績<rt>せき</rt></ruby>
+                </button>
+            </div>
+
+            <!-- Course Categories Container -->
+            <div class="flex-1 bg-white/70 backdrop-blur p-3 sm:p-5 rounded-3xl shadow-sm border border-white overflow-y-auto max-h-[calc(100vh-320px)]">
+                <div id="categories-container" class="space-y-6"></div>
+            </div>
+        </div>
+
+        <!-- PLAY SCREEN -->
+        <div id="play-screen" class="hidden flex-1 flex flex-col justify-between max-h-[100vh] sm:max-h-[calc(100vh-20px)] overflow-hidden">
+            <div class="bg-white/90 backdrop-blur px-3 sm:px-4 py-1.5 sm:py-2 rounded-2xl shadow-sm border border-white flex items-center justify-between flex-shrink-0">
+                <div class="flex items-center gap-2">
+                    <button id="exit-game-btn" class="text-xs sm:text-sm font-bold text-slate-500 hover:text-slate-800 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-xl transition">
+                        <i class="fa-solid fa-arrow-left mr-1"></i>もどる
+                    </button>
+                    <button id="ingame-ruby-btn" class="text-xs font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2.5 py-1 rounded-xl transition">
+                        ルビ: <span id="ingame-ruby-state">ON</span>
+                    </button>
+                </div>
+                <div id="playing-course-title" class="font-black text-sm sm:text-base text-indigo-700 truncate max-w-[160px] sm:max-w-xs">
+                    コース名
+                </div>
+                <div class="flex items-center gap-2 sm:gap-3 font-bold text-xs sm:text-sm">
+                    <div class="text-amber-600 bg-amber-50 px-2 sm:px-2.5 py-1 rounded-lg border border-amber-200">
+                        スコア: <span id="game-score">0</span>
+                    </div>
+                    <div id="timer-box" class="text-sky-600 bg-sky-50 px-2 sm:px-2.5 py-1 rounded-lg border border-sky-200 transition-colors">
+                        残り: <span id="game-timer">60</span>s
+                    </div>
+                </div>
+            </div>
+
+            <!-- TARGET DISPLAY CONTAINER: ALWAYS VISIBLE WITHOUT SCROLLING -->
+            <div class="my-1.5 sm:my-2 flex-1 flex flex-col items-center justify-center bg-white/95 backdrop-blur p-2.5 sm:p-4 rounded-3xl shadow-md border border-white relative text-center min-h-[110px] overflow-visible">
+                <div id="target-display" class="font-extrabold text-slate-800 mb-1.5 sm:mb-2 pt-2 sm:pt-3 leading-relaxed flex flex-wrap justify-center items-center gap-x-0.5 text-2xl sm:text-3xl md:text-4xl max-w-full">
+                    漢字
+                </div>
+                <div class="bg-slate-100 px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl border border-slate-200 font-mono text-base sm:text-xl md:text-2xl tracking-widest flex flex-wrap justify-center break-all max-w-full">
+                    <span id="romaji-done" class="text-emerald-500 font-black"></span><span id="romaji-next" class="text-rose-500 font-black underline underline-offset-4 animate-pulse"></span><span id="romaji-todo" class="text-slate-400"></span>
+                </div>
+            </div>
+
+            <!-- KEYBOARD & FINGER GUIDE CONTAINER -->
+            <div class="bg-white/90 backdrop-blur p-2 sm:p-2.5 rounded-2xl shadow-sm border border-white flex-shrink-0">
+                <!-- 🖐️ FINGER GUIDE BAR -->
+                <div id="finger-guide-container" class="mb-2 bg-slate-50/90 border border-slate-200 rounded-xl p-1.5 sm:p-2 flex flex-col sm:flex-row items-center justify-between gap-1.5 shadow-inner">
+                    <!-- Left: Active finger label -->
+                    <div id="active-finger-badge" class="flex items-center gap-1.5 text-xs sm:text-sm font-black text-slate-700">
+                        <span class="bg-slate-200 text-slate-700 px-2 py-0.5 rounded-lg text-xs flex items-center gap-1 font-bold">
+                            <i class="fa-solid fa-hand text-slate-500"></i> 指ガイド
+                        </span>
+                        <span id="finger-guide-text" class="text-slate-600 font-extrabold">キーを押してスタート</span>
+                    </div>
+
+                    <!-- Right: 8-Finger Visual Pills -->
+                    <div class="flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-xs font-extrabold">
+                        <!-- Left Hand -->
+                        <div class="flex gap-0.5 p-0.5 bg-slate-200/80 rounded-lg">
+                            <span id="finger-pill-l-pinky" class="finger-pill px-1.5 py-0.5 rounded text-white bg-rose-500 opacity-40 transition-all duration-150">左小</span>
+                            <span id="finger-pill-l-ring" class="finger-pill px-1.5 py-0.5 rounded text-white bg-orange-500 opacity-40 transition-all duration-150">左薬</span>
+                            <span id="finger-pill-l-middle" class="finger-pill px-1.5 py-0.5 rounded text-white bg-amber-500 opacity-40 transition-all duration-150">左中</span>
+                            <span id="finger-pill-l-index" class="finger-pill px-1.5 py-0.5 rounded text-white bg-emerald-500 opacity-40 transition-all duration-150">左人</span>
+                        </div>
+                        <div class="text-slate-300 font-black">|</div>
+                        <!-- Right Hand -->
+                        <div class="flex gap-0.5 p-0.5 bg-slate-200/80 rounded-lg">
+                            <span id="finger-pill-r-index" class="finger-pill px-1.5 py-0.5 rounded text-white bg-cyan-500 opacity-40 transition-all duration-150">右人</span>
+                            <span id="finger-pill-r-middle" class="finger-pill px-1.5 py-0.5 rounded text-white bg-indigo-500 opacity-40 transition-all duration-150">右中</span>
+                            <span id="finger-pill-r-ring" class="finger-pill px-1.5 py-0.5 rounded text-white bg-purple-500 opacity-40 transition-all duration-150">右薬</span>
+                            <span id="finger-pill-r-pinky" class="finger-pill px-1.5 py-0.5 rounded text-white bg-pink-500 opacity-40 transition-all duration-150">右小</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="max-w-4xl mx-auto space-y-1 sm:space-y-1.5 text-xs sm:text-sm font-bold text-slate-600">
+                    <div class="flex justify-center gap-1 sm:gap-1.5" id="kbd-row-1"></div>
+                    <div class="flex justify-center gap-1 sm:gap-1.5" id="kbd-row-2"></div>
+                    <div class="flex justify-center gap-1 sm:gap-1.5" id="kbd-row-3"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- UNLOCK CEREMONY MODAL -->
+    <div id="unlock-ceremony-modal" class="fixed inset-0 bg-slate-900/80 backdrop-blur-md z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl shadow-2xl border border-white max-w-md w-full p-6 text-center relative overflow-hidden">
+            <div class="text-xl sm:text-2xl font-black text-slate-800 mb-4 leading-relaxed">
+                全コースを3回以上プレイしましたね。<br>コースが1つ解放されます。
+            </div>
+            
+            <div class="my-6 py-6 bg-slate-100 rounded-2xl border-2 border-dashed border-indigo-300 flex items-center justify-center min-h-[100px]">
+                <div id="roulette-course-title" class="text-2xl sm:text-3xl font-black text-indigo-600 animate-pulse">
+                    ？？？
+                </div>
+            </div>
+
+            <button id="start-roulette-btn" class="w-full bg-gradient-to-r from-amber-400 to-rose-500 hover:from-amber-500 hover:to-rose-600 text-white font-extrabold py-3.5 text-lg rounded-2xl shadow-lg transition transform active:scale-95">
+                <i class="fa-solid fa-gift mr-2"></i>コースを解放する！
+            </button>
+        </div>
+    </div>
+
+    <!-- SETTINGS MODAL -->
+    <div id="settings-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-50 hidden flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+        <div class="bg-white rounded-3xl shadow-2xl border border-white max-w-md w-full p-4 sm:p-5 relative my-auto">
+            <h2 class="text-lg font-black text-slate-800 text-center mb-3 flex items-center justify-center gap-2">
+                <i class="fa-solid fa-gear text-indigo-500"></i> ゲーム設定
+            </h2>
+            
+            <div class="space-y-2.5 text-xs sm:text-sm font-bold text-slate-700">
+                <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-100 space-y-1.5">
+                    <div class="flex items-center gap-1.5"><i class="fa-solid fa-volume-high text-sky-500"></i> 効果音</div>
+                    <div class="grid grid-cols-4 gap-1.5 text-xs font-bold" id="sound-mode-group">
+                        <button data-sound="1" class="sound-btn px-2 py-1.5 rounded-lg border border-slate-200 transition">1 (パンチ)</button>
+                        <button data-sound="2" class="sound-btn px-2 py-1.5 rounded-lg border border-slate-200 transition">2 (コイン)</button>
+                        <button data-sound="3" class="sound-btn px-2 py-1.5 rounded-lg border border-slate-200 transition">3 (銃声)</button>
+                        <button data-sound="OFF" class="sound-btn px-2 py-1.5 rounded-lg border border-slate-200 transition">OFF</button>
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-between bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                    <span class="flex items-center gap-1.5"><i class="fa-solid fa-music text-pink-500"></i> BGM (8bit音楽)</span>
+                    <button id="modal-bgm-btn" class="px-4 py-1 rounded-lg text-white font-black bg-pink-500 hover:bg-pink-600 transition shadow-sm text-xs">
+                        ON
+                    </button>
+                </div>
+
+                <div class="flex items-center justify-between bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                    <span class="flex items-center gap-1.5"><i class="fa-solid fa-language text-indigo-500"></i> ルビ（ふりがな）</span>
+                    <button id="modal-ruby-btn" class="px-4 py-1 rounded-lg text-white font-black bg-indigo-500 hover:bg-indigo-600 transition shadow-sm text-xs">
+                        ON
+                    </button>
+                </div>
+                <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-100 space-y-1.5">
+                    <div class="flex items-center gap-1.5"><i class="fa-solid fa-keyboard text-emerald-500"></i> ローマ字表示</div>
+                    <div class="grid grid-cols-2 gap-1.5 text-xs font-bold" id="romaji-style-group">
+                        <button data-style="kunrei" class="romaji-btn px-2 py-1.5 rounded-lg border border-slate-200 transition">訓令式 (si, ti, tu)</button>
+                        <button data-style="hepburn" class="romaji-btn px-2 py-1.5 rounded-lg border border-slate-200 transition">ヘボン式 (shi, chi, tsu)</button>
+                    </div>
+                </div>
+                <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-100 space-y-1.5">
+                    <div class="flex items-center gap-1.5"><i class="fa-solid fa-font text-purple-500"></i> キーボード文字表示</div>
+                    <div class="grid grid-cols-2 gap-1.5 text-xs font-bold" id="keyboard-case-group">
+                        <button data-case="lowercase" class="case-btn px-2 py-1.5 rounded-lg border border-slate-200 transition">小文字 (abc)</button>
+                        <button data-case="uppercase" class="case-btn px-2 py-1.5 rounded-lg border border-slate-200 transition">大文字 (ABC)</button>
+                    </div>
+                </div>
+                <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-100 space-y-1.5">
+                    <div class="flex items-center gap-1.5"><i class="fa-solid fa-stopwatch text-rose-500"></i> 制限時間</div>
+                    <div class="grid grid-cols-3 gap-1.5 text-xs font-bold" id="time-selector-group">
+                        <button data-time="60" class="time-btn px-2 py-1.5 rounded-lg border border-slate-200 transition">60秒</button>
+                        <button data-time="120" class="time-btn px-2 py-1.5 rounded-lg border border-slate-200 transition">120秒</button>
+                        <button data-time="180" class="time-btn px-2 py-1.5 rounded-lg border border-slate-200 transition">180秒</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="mt-4">
+                <button id="close-settings-btn" class="w-full bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-600 hover:to-indigo-700 text-white font-extrabold py-2.5 rounded-xl shadow-md transition active:scale-95 text-sm">
+                    とじる
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- STATS MODAL -->
+    <div id="stats-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-50 hidden flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+        <div class="bg-white rounded-3xl shadow-2xl border border-white max-w-2xl w-full p-4 sm:p-6 relative my-auto flex flex-col max-h-[90vh]">
+            <h2 class="text-xl font-black text-slate-800 text-center mb-3 flex items-center justify-center gap-2">
+                <i class="fa-solid fa-trophy text-amber-500"></i> <ruby>成<rt>せい</rt></ruby><ruby>績<rt>せき</rt></ruby>・ランキング
+            </h2>
+
+            <div class="bg-rose-50 border border-rose-200 rounded-2xl p-3 mb-3">
+                <div class="text-xs font-bold text-rose-900 mb-1.5 flex items-center gap-1.5">
+                    <i class="fa-solid fa-keyboard text-rose-500"></i> よく間違えるキー文字順（上位5位）
+                </div>
+                <div id="missed-keys-container" class="flex flex-wrap gap-1.5"></div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3 bg-slate-100 p-2 rounded-2xl border border-slate-200">
+                <span class="text-xs font-bold text-slate-600 ml-1">並び替え:</span>
+                <div class="flex flex-wrap gap-1 text-xs font-bold" id="stats-sort-group">
+                    <button data-sort="score" class="sort-btn px-2.5 py-1 rounded-xl transition bg-amber-500 text-white font-black">最高スコア順</button>
+                    <button data-sort="totalScore" class="sort-btn px-2.5 py-1 rounded-xl transition bg-white text-slate-600 border border-slate-300">コース累計順</button>
+                    <button data-sort="wpm" class="sort-btn px-2.5 py-1 rounded-xl transition bg-white text-slate-600 border border-slate-300">タイプ速度順</button>
+                </div>
+            </div>
+
+            <div id="stats-list-container" class="flex-1 overflow-y-auto space-y-1.5 pr-1 max-h-[360px]"></div>
+
+            <div class="mt-4 pt-2 border-t border-slate-200">
+                <button id="close-stats-btn" class="w-full bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-600 hover:to-indigo-700 text-white font-extrabold py-2.5 rounded-xl shadow-md transition active:scale-95 text-sm">
+                    とじる
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- COUNTDOWN OVERLAY -->
+    <div id="countdown-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-50 hidden flex items-center justify-center">
+        <div class="text-center">
+            <div id="countdown-text" class="text-7xl sm:text-9xl font-black text-white drop-shadow-lg animate-pulse-zoom">
+                3
+            </div>
+            <div id="countdown-subtext" class="text-white/80 font-bold text-lg sm:text-xl mt-4">
+                準備はいいかな？
+            </div>
+        </div>
+    </div>
+
+    <!-- RESULT MODAL -->
+    <div id="result-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl shadow-2xl border border-white max-w-md w-full p-6 text-center relative overflow-hidden transform transition-all">
+            <div class="text-3xl font-black text-transparent bg-clip-text bg-gradient-to-r from-amber-500 to-rose-500 mb-2">
+                🎉 クリア！ 🎉
+            </div>
+            <div id="new-record-badge" class="hidden my-2 inline-block bg-gradient-to-r from-amber-400 to-rose-500 text-white font-black text-xs px-3 py-1 rounded-full shadow animate-bounce">
+                ✨ 自己ベスト更新 ✨
+            </div>
+
+            <div class="bg-slate-50 p-4 rounded-2xl my-4 space-y-2 text-sm font-bold text-slate-700 border border-slate-100">
+                <div class="flex justify-between">
+                    <span>今回獲得スコア:</span>
+                    <span id="res-score" class="text-amber-600 font-extrabold text-lg">0 pt</span>
+                </div>
+                <div class="flex justify-between">
+                    <span>正確率:</span>
+                    <span id="res-accuracy" class="text-sky-600">100%</span>
+                </div>
+                <div class="flex justify-between">
+                    <span>タイプ速度:</span>
+                    <span id="res-wpm" class="text-indigo-600">0 キー/分</span>
+                </div>
+                <div class="flex justify-between text-xs text-slate-500 pt-1 border-t border-slate-200">
+                    <span>正解数 / ミス数:</span>
+                    <span><span id="res-correct" class="text-emerald-600">0</span> / <span id="res-miss" class="text-rose-500">0</span></span>
+                </div>
+            </div>
+
+            <div class="flex gap-3">
+                <button id="res-retry-btn" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2.5 rounded-xl transition">
+                    <i class="fa-solid fa-rotate-right mr-1"></i>もう一度
+                </button>
+                <button id="res-return-btn" class="flex-1 bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-600 hover:to-indigo-700 text-white font-extrabold py-2.5 rounded-xl shadow-md transition">
+                    <i class="fa-solid fa-house mr-1"></i>トップへ
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let firebaseDb = null;
+        let firebaseAuth = null;
+        let currentUser = null;
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'typing_rush_100';
+
+        // 🖐️ FINGER MAPPING DEFINITIONS (Color-coded for all 8 fingers)
+        const FINGER_MAP = {
+            // Left Hand
+            'q': { id: 'l-pinky', name: '左手・小指', color: '#f43f5e', bg: 'bg-rose-500', text: 'text-rose-600' },
+            'a': { id: 'l-pinky', name: '左手・小指', color: '#f43f5e', bg: 'bg-rose-500', text: 'text-rose-600' },
+            'z': { id: 'l-pinky', name: '左手・小指', color: '#f43f5e', bg: 'bg-rose-500', text: 'text-rose-600' },
+
+            'w': { id: 'l-ring', name: '左手・薬指', color: '#f97316', bg: 'bg-orange-500', text: 'text-orange-600' },
+            's': { id: 'l-ring', name: '左手・薬指', color: '#f97316', bg: 'bg-orange-500', text: 'text-orange-600' },
+            'x': { id: 'l-ring', name: '左手・薬指', color: '#f97316', bg: 'bg-orange-500', text: 'text-orange-600' },
+
+            'e': { id: 'l-middle', name: '左手・中指', color: '#eab308', bg: 'bg-amber-500', text: 'text-amber-600' },
+            'd': { id: 'l-middle', name: '左手・中指', color: '#eab308', bg: 'bg-amber-500', text: 'text-amber-600' },
+            'c': { id: 'l-middle', name: '左手・中指', color: '#eab308', bg: 'bg-amber-500', text: 'text-amber-600' },
+
+            'r': { id: 'l-index', name: '左手・人差し指', color: '#10b981', bg: 'bg-emerald-500', text: 'text-emerald-600' },
+            'f': { id: 'l-index', name: '左手・人差し指', color: '#10b981', bg: 'bg-emerald-500', text: 'text-emerald-600' },
+            'v': { id: 'l-index', name: '左手・人差し指', color: '#10b981', bg: 'bg-emerald-500', text: 'text-emerald-600' },
+            't': { id: 'l-index', name: '左手・人差し指', color: '#10b981', bg: 'bg-emerald-500', text: 'text-emerald-600' },
+            'g': { id: 'l-index', name: '左手・人差し指', color: '#10b981', bg: 'bg-emerald-500', text: 'text-emerald-600' },
+            'b': { id: 'l-index', name: '左手・人差し指', color: '#10b981', bg: 'bg-emerald-500', text: 'text-emerald-600' },
+
+            // Right Hand
+            'y': { id: 'r-index', name: '右手・人差し指', color: '#06b6d4', bg: 'bg-cyan-500', text: 'text-cyan-600' },
+            'h': { id: 'r-index', name: '右手・人差し指', color: '#06b6d4', bg: 'bg-cyan-500', text: 'text-cyan-600' },
+            'n': { id: 'r-index', name: '右手・人差し指', color: '#06b6d4', bg: 'bg-cyan-500', text: 'text-cyan-600' },
+            'u': { id: 'r-index', name: '右手・人差し指', color: '#06b6d4', bg: 'bg-cyan-500', text: 'text-cyan-600' },
+            'j': { id: 'r-index', name: '右手・人差し指', color: '#06b6d4', bg: 'bg-cyan-500', text: 'text-cyan-600' },
+            'm': { id: 'r-index', name: '右手・人差し指', color: '#06b6d4', bg: 'bg-cyan-500', text: 'text-cyan-600' },
+
+            'i': { id: 'r-middle', name: '右手・中指', color: '#6366f1', bg: 'bg-indigo-500', text: 'text-indigo-600' },
+            'k': { id: 'r-middle', name: '右手・中指', color: '#6366f1', bg: 'bg-indigo-500', text: 'text-indigo-600' },
+            ',': { id: 'r-middle', name: '右手・中指', color: '#6366f1', bg: 'bg-indigo-500', text: 'text-indigo-600' },
+
+            'o': { id: 'r-ring', name: '右手・薬指', color: '#a855f7', bg: 'bg-purple-500', text: 'text-purple-600' },
+            'l': { id: 'r-ring', name: '右手・薬指', color: '#a855f7', bg: 'bg-purple-500', text: 'text-purple-600' },
+            '.': { id: 'r-ring', name: '右手・薬指', color: '#a855f7', bg: 'bg-purple-500', text: 'text-purple-600' },
+
+            'p': { id: 'r-pinky', name: '右手・小指', color: '#ec4899', bg: 'bg-pink-500', text: 'text-pink-600' },
+            '-': { id: 'r-pinky', name: '右手・小指', color: '#ec4899', bg: 'bg-pink-500', text: 'text-pink-600' },
+            '!': { id: 'r-pinky', name: '右手・小指', color: '#ec4899', bg: 'bg-pink-500', text: 'text-pink-600' },
+            '?': { id: 'r-pinky', name: '右手・小指', color: '#ec4899', bg: 'bg-pink-500', text: 'text-pink-600' }
+        };
+
+        // Note Frequencies for 8-bit Synthesizer
+        const NOTE_FREQ = {
+            'C3': 130.81, 'D3': 146.83, 'E3': 164.81, 'F3': 174.61, 'G3': 196.00, 'A3': 220.00, 'B3': 246.94,
+            'C4': 261.63, 'D4': 293.66, 'E4': 329.63, 'F4': 349.23, 'G4': 392.00, 'A4': 440.00, 'B4': 493.88,
+            'C5': 523.25, 'D5': 587.33, 'E5': 659.25, 'F5': 698.46, 'G5': 783.99, 'A5': 880.00, 'B5': 987.77,
+            'C6': 1046.50, 'D6': 1174.66, 'E6': 1318.51, 'G6': 1567.98,
+            '-': 0
+        };
+
+        // Cheerful Chiptune Loop (32 steps)
+        const BGM_MELODY = [
+            'E5', 'G5', 'A5', 'G5', 'C6', '-', 'G5', 'E5',
+            'D5', 'E5', 'G5', 'E5', 'D5', 'C5', 'D5', '-',
+            'E5', 'G5', 'C6', 'D6', 'E6', 'D6', 'C6', 'G5',
+            'A5', 'G5', 'E5', 'D5', 'C5', '-', 'C5', '-'
+        ];
+
+        const BGM_BASS = [
+            'C3', '-', 'C3', 'G3', 'C3', '-', 'E3', 'G3',
+            'A3', '-', 'A3', 'E3', 'A3', '-', 'C4', 'E3',
+            'F3', '-', 'F3', 'C4', 'F3', '-', 'A3', 'C4',
+            'G3', '-', 'G3', 'D4', 'G3', '-', 'B3', 'D4'
+        ];
+
+        const BGM_DRUM = [
+            1, 0, 1, 0, 2, 0, 1, 0,
+            1, 0, 1, 0, 2, 0, 1, 1,
+            1, 0, 1, 0, 2, 0, 1, 0,
+            1, 0, 1, 0, 2, 2, 2, 2
+        ];
+
+        function safeJsonParse(str, fallback) {
+            if (!str || typeof str !== 'string' || !str.trim()) return fallback;
+            try { return JSON.parse(str); } catch (e) { return fallback; }
+        }
+
+        function hasValidFirebaseConfig() {
+            try {
+                if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+                    const parsed = JSON.parse(__firebase_config);
+                    return !!(parsed && parsed.apiKey && parsed.apiKey.length > 5);
+                }
+            } catch(e) {}
+            return false;
+        }
+
+        async function initAuth() {
+            if (currentUser) return currentUser;
+
+            if (hasValidFirebaseConfig()) {
+                try {
+                    const { initializeApp, getApps } = await import("https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js");
+                    const { getFirestore } = await import("https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js");
+                    const { getAuth, signInAnonymously } = await import("https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js");
+
+                    const config = JSON.parse(__firebase_config);
+                    const app = getApps().length === 0 ? initializeApp(config) : getApps()[0];
+                    firebaseDb = getFirestore(app);
+                    firebaseAuth = getAuth(app);
+
+                    if (typeof window.initFirebaseRTDB === 'function') {
+                        window.initFirebaseRTDB(config);
+                    }
+
+                    if (!firebaseAuth.currentUser) {
+                        const cred = await signInAnonymously(firebaseAuth);
+                        currentUser = cred.user;
+                    } else {
+                        currentUser = firebaseAuth.currentUser;
+                    }
+                    return currentUser;
+                } catch (e) {
+                    console.warn("Firebase authentication fallback:", e);
+                }
+            }
+
+            if (!currentUser) {
+                let localUid = localStorage.getItem('typing_rush_local_uid');
+                if (!localUid) {
+                    localUid = 'local_user_' + Math.random().toString(36).substring(2, 11);
+                    localStorage.setItem('typing_rush_local_uid', localUid);
+                }
+                currentUser = { uid: localUid };
+            }
+            return currentUser;
+        }
+
+        function showMessage(msg) {
+            const container = document.getElementById('toast-container');
+            if (!container) return;
+            const toast = document.createElement('div');
+            toast.className = 'bg-slate-900/90 text-white font-bold text-xs sm:text-sm px-4 py-2.5 rounded-2xl shadow-xl backdrop-blur border border-white/20 transition-all duration-300 transform translate-y-2 opacity-0 text-center';
+            toast.textContent = msg;
+            container.appendChild(toast);
+
+            setTimeout(() => toast.classList.remove('translate-y-2', 'opacity-0'), 10);
+            setTimeout(() => {
+                toast.classList.add('translate-y-[-8px]', 'opacity-0');
+                setTimeout(() => toast.remove(), 300);
+            }, 2500);
+        }
+
+        class SoundEngine {
+            constructor() {
+                this.ctx = null;
+                this.soundMode = '1';
+                this.bgmOn = true;
+                this.bgmPlaying = false;
+                this.bgmTimer = null;
+                this.bgmStep = 0;
+                this.bgmFast = false;
+            }
+
+            init() {
+                if (!this.ctx) {
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    if (AudioCtx) this.ctx = new AudioCtx();
+                }
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            }
+
+            // 🎵 8-bit Pop Chiptune BGM Generator
+            startBgm() {
+                if (!this.bgmOn || this.soundMode === 'OFF') return;
+                this.init();
+                if (!this.ctx) return;
+                this.stopBgm();
+                this.bgmPlaying = true;
+                this.bgmStep = 0;
+                this.bgmFast = false;
+                this.scheduleNextBgmStep();
+            }
+
+            setBgmSpeed(fast = false) {
+                this.bgmFast = fast;
+            }
+
+            scheduleNextBgmStep() {
+                if (!this.bgmPlaying || !this.ctx || !this.bgmOn || this.soundMode === 'OFF') return;
+                const stepDuration = this.bgmFast ? 0.095 : 0.145;
+                const now = this.ctx.currentTime;
+
+                const melNote = BGM_MELODY[this.bgmStep % BGM_MELODY.length];
+                const bassNote = BGM_BASS[this.bgmStep % BGM_BASS.length];
+                const drum = BGM_DRUM[this.bgmStep % BGM_DRUM.length];
+
+                // 1. Melody (Chiptune Pulse/Square Wave)
+                if (melNote && melNote !== '-' && NOTE_FREQ[melNote]) {
+                    try {
+                        const osc = this.ctx.createOscillator();
+                        const gain = this.ctx.createGain();
+                        osc.type = 'square';
+                        osc.frequency.setValueAtTime(NOTE_FREQ[melNote], now);
+                        
+                        const noteLen = stepDuration * 0.85;
+                        gain.gain.setValueAtTime(0.04, now);
+                        gain.gain.exponentialRampToValueAtTime(0.001, now + noteLen);
+                        
+                        osc.connect(gain);
+                        gain.connect(this.ctx.destination);
+                        osc.start(now);
+                        osc.stop(now + noteLen);
+                    } catch(e) {}
+                }
+
+                // 2. Bass (Chiptune Triangle Wave)
+                if (bassNote && bassNote !== '-' && NOTE_FREQ[bassNote]) {
+                    try {
+                        const bOsc = this.ctx.createOscillator();
+                        const bGain = this.ctx.createGain();
+                        bOsc.type = 'triangle';
+                        bOsc.frequency.setValueAtTime(NOTE_FREQ[bassNote], now);
+
+                        const bLen = stepDuration * 0.9;
+                        bGain.gain.setValueAtTime(0.05, now);
+                        bGain.gain.linearRampToValueAtTime(0.005, now + bLen);
+
+                        bOsc.connect(bGain);
+                        bGain.connect(this.ctx.destination);
+                        bOsc.start(now);
+                        bOsc.stop(now + bLen);
+                    } catch(e) {}
+                }
+
+                // 3. 8-bit Noise Rhythm
+                if (drum === 1) {
+                    try {
+                        const hOsc = this.ctx.createOscillator();
+                        const hGain = this.ctx.createGain();
+                        hOsc.type = 'sawtooth';
+                        hOsc.frequency.setValueAtTime(7000, now);
+                        hOsc.frequency.exponentialRampToValueAtTime(300, now + 0.02);
+                        hGain.gain.setValueAtTime(0.012, now);
+                        hGain.gain.linearRampToValueAtTime(0.0001, now + 0.02);
+                        hOsc.connect(hGain);
+                        hGain.connect(this.ctx.destination);
+                        hOsc.start(now);
+                        hOsc.stop(now + 0.02);
+                    } catch(e) {}
+                } else if (drum === 2) {
+                    try {
+                        const sOsc = this.ctx.createOscillator();
+                        const sGain = this.ctx.createGain();
+                        sOsc.type = 'triangle';
+                        sOsc.frequency.setValueAtTime(420, now);
+                        sOsc.frequency.exponentialRampToValueAtTime(80, now + 0.04);
+                        sGain.gain.setValueAtTime(0.025, now);
+                        sGain.gain.linearRampToValueAtTime(0.001, now + 0.04);
+                        sOsc.connect(sGain);
+                        sGain.connect(this.ctx.destination);
+                        sOsc.start(now);
+                        sOsc.stop(now + 0.04);
+                    } catch(e) {}
+                }
+
+                this.bgmStep++;
+                this.bgmTimer = setTimeout(() => {
+                    this.scheduleNextBgmStep();
+                }, stepDuration * 1000);
+            }
+
+            stopBgm() {
+                this.bgmPlaying = false;
+                if (this.bgmTimer) {
+                    clearTimeout(this.bgmTimer);
+                    this.bgmTimer = null;
+                }
+            }
+
+            playType() {
+                if (this.soundMode === 'OFF') return;
+                this.init();
+                if (!this.ctx) return;
+                try {
+                    const now = this.ctx.currentTime;
+                    if (this.soundMode === '1') {
+                        const osc = this.ctx.createOscillator();
+                        const gain = this.ctx.createGain();
+                        osc.type = 'sawtooth';
+                        osc.frequency.setValueAtTime(280, now);
+                        osc.frequency.exponentialRampToValueAtTime(40, now + 0.07);
+                        gain.gain.setValueAtTime(0.3, now);
+                        gain.gain.linearRampToValueAtTime(0.01, now + 0.07);
+                        osc.connect(gain);
+                        gain.connect(this.ctx.destination);
+                        osc.start(now);
+                        osc.stop(now + 0.07);
+                    } else if (this.soundMode === '2') {
+                        const osc = this.ctx.createOscillator();
+                        const gain = this.ctx.createGain();
+                        osc.type = 'square';
+                        osc.frequency.setValueAtTime(987.77, now);
+                        osc.frequency.setValueAtTime(1318.51, now + 0.04);
+                        gain.gain.setValueAtTime(0.12, now);
+                        gain.gain.linearRampToValueAtTime(0.01, now + 0.1);
+                        osc.connect(gain);
+                        gain.connect(this.ctx.destination);
+                        osc.start(now);
+                        osc.stop(now + 0.1);
+                    } else if (this.soundMode === '3') {
+                        const osc = this.ctx.createOscillator();
+                        const gain = this.ctx.createGain();
+                        const filter = this.ctx.createBiquadFilter();
+
+                        osc.type = 'sawtooth';
+                        osc.frequency.setValueAtTime(3200, now);
+                        osc.frequency.exponentialRampToValueAtTime(80, now + 0.18);
+
+                        filter.type = 'lowpass';
+                        filter.Q.setValueAtTime(6.0, now);
+                        filter.frequency.setValueAtTime(4800, now);
+                        filter.frequency.exponentialRampToValueAtTime(150, now + 0.18);
+
+                        gain.gain.setValueAtTime(0.5, now);
+                        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+
+                        osc.connect(filter);
+                        filter.connect(gain);
+                        gain.connect(this.ctx.destination);
+
+                        const bufferSize = Math.floor(this.ctx.sampleRate * 0.05);
+                        const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+                        const output = buffer.getChannelData(0);
+                        for (let i = 0; i < bufferSize; i++) {
+                            output[i] = Math.random() * 2 - 1;
+                        }
+                        const noise = this.ctx.createBufferSource();
+                        noise.buffer = buffer;
+
+                        const noiseGain = this.ctx.createGain();
+                        noiseGain.gain.setValueAtTime(0.4, now);
+                        noiseGain.gain.exponentialRampToValueAtTime(0.01, now + 0.05);
+
+                        noise.connect(noiseGain);
+                        noiseGain.connect(this.ctx.destination);
+
+                        osc.start(now);
+                        noise.start(now);
+                        osc.stop(now + 0.18);
+                        noise.stop(now + 0.05);
+                    }
+                } catch (e) {}
+            }
+
+            playPingPong() {
+                if (this.soundMode === 'OFF') return;
+                this.init();
+                if (!this.ctx) return;
+                try {
+                    const now = this.ctx.currentTime;
+                    const osc1 = this.ctx.createOscillator();
+                    const gain1 = this.ctx.createGain();
+                    osc1.type = 'sine';
+                    osc1.frequency.setValueAtTime(1046.50, now);
+                    gain1.gain.setValueAtTime(0.2, now);
+                    gain1.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+                    osc1.connect(gain1);
+                    gain1.connect(this.ctx.destination);
+                    osc1.start(now);
+                    osc1.stop(now + 0.15);
+
+                    const osc2 = this.ctx.createOscillator();
+                    const gain2 = this.ctx.createGain();
+                    osc2.type = 'sine';
+                    osc2.frequency.setValueAtTime(1318.51, now + 0.12);
+                    gain2.gain.setValueAtTime(0.25, now + 0.12);
+                    gain2.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
+                    osc2.connect(gain2);
+                    gain2.connect(this.ctx.destination);
+                    osc2.start(now + 0.12);
+                    osc2.stop(now + 0.3);
+                } catch (e) {}
+            }
+
+            playMiss() {
+                if (this.soundMode === 'OFF') return;
+                this.init();
+                if (!this.ctx) return;
+                try {
+                    const now = this.ctx.currentTime;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(150, now);
+                    osc.frequency.linearRampToValueAtTime(80, now + 0.1);
+                    gain.gain.setValueAtTime(0.2, now);
+                    gain.gain.linearRampToValueAtTime(0.01, now + 0.1);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(now);
+                    osc.stop(now + 0.1);
+                } catch (e) {}
+            }
+
+            playTick() {
+                if (this.soundMode === 'OFF') return;
+                this.init();
+                if (!this.ctx) return;
+                try {
+                    const now = this.ctx.currentTime;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(440, now);
+                    gain.gain.setValueAtTime(0.2, now);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.08);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(now);
+                    osc.stop(now + 0.08);
+                } catch (e) {}
+            }
+
+            playStart() {
+                if (this.soundMode === 'OFF') return;
+                this.init();
+                if (!this.ctx) return;
+                try {
+                    const now = this.ctx.currentTime;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(880, now);
+                    gain.gain.setValueAtTime(0.3, now);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.25);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(now);
+                    osc.stop(now + 0.25);
+                } catch (e) {}
+            }
+
+            playLock() {
+                if (this.soundMode === 'OFF') return;
+                this.init();
+                if (!this.ctx) return;
+                try {
+                    const now = this.ctx.currentTime;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'square';
+                    osc.frequency.setValueAtTime(220, now);
+                    osc.frequency.setValueAtTime(180, now + 0.05);
+                    gain.gain.setValueAtTime(0.1, now);
+                    gain.gain.linearRampToValueAtTime(0.01, now + 0.12);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(now);
+                    osc.stop(now + 0.12);
+                } catch (e) {}
+            }
+
+            playDrumroll(duration = 2000) {
+                if (this.soundMode === 'OFF') return;
+                this.init();
+                if (!this.ctx) return;
+                try {
+                    const now = this.ctx.currentTime;
+                    const interval = 0.06;
+                    const count = Math.floor(duration / 1000 / interval);
+                    for (let i = 0; i < count; i++) {
+                        const osc = this.ctx.createOscillator();
+                        const gain = this.ctx.createGain();
+                        osc.type = 'triangle';
+                        osc.frequency.setValueAtTime(120 + Math.random() * 30, now + i * interval);
+                        gain.gain.setValueAtTime(0.15, now + i * interval);
+                        gain.gain.exponentialRampToValueAtTime(0.01, now + i * interval + 0.05);
+                        osc.connect(gain);
+                        gain.connect(this.ctx.destination);
+                        osc.start(now + i * interval);
+                        osc.stop(now + i * interval + 0.05);
+                    }
+                } catch (e) {}
+            }
+
+            playFanfare() {
+                if (this.soundMode === 'OFF') return;
+                this.init();
+                if (!this.ctx) return;
+                try {
+                    const now = this.ctx.currentTime;
+                    const notes = [523.25, 659.25, 783.99, 1046.50];
+                    notes.forEach((freq, idx) => {
+                        const osc = this.ctx.createOscillator();
+                        const gain = this.ctx.createGain();
+                        osc.type = 'triangle';
+                        osc.frequency.setValueAtTime(freq, now + idx * 0.1);
+                        gain.gain.setValueAtTime(0.25, now + idx * 0.1);
+                        gain.gain.exponentialRampToValueAtTime(0.01, now + idx * 0.1 + 0.3);
+                        osc.connect(gain);
+                        gain.connect(this.ctx.destination);
+                        osc.start(now + idx * 0.1);
+                        osc.stop(now + idx * 0.1 + 0.3);
+                    });
+                } catch (e) {}
+            }
+        }
+
+        const sound = new SoundEngine();
+
+        const KANA_ROMAJI_MAP = {
+            'あ':['a'], 'い':['i'], 'う':['u'], 'え':['e'], 'お':['o'],
+            'か':['ka'], 'き':['ki'], 'く':['ku'], 'け':['ke'], 'こ':['ko'],
+            'さ':['sa'], 'し':['shi','si'], 'す':['su'], 'せ':['se'], 'そ':['so'],
+            'た':['ta'], 'ち':['chi','ti'], 'つ':['tsu','tu'], 'て':['te'], 'と':['to'],
+            'な':['na'], 'に':['ni'], 'ぬ':['nu'], 'ね':['ne'], 'の':['no'],
+            'は':['ha'], 'ひ':['hi'], 'ふ':['fu','hu'], 'へ':['he'], 'ほ':['ho'],
+            'ま':['ma'], 'み':['mi'], 'む':['mu'], 'め':['me'], 'も':['mo'],
+            'や':['ya'], 'ゆ':['yu'], 'よ':['yo'],
+            'ら':['ra'], 'り':['ri'], 'る':['ru'], 'れ':['re'], 'ろ':['ro'],
+            'わ':['wa'], 'を':['wo'], 'ん':['nn','n'],
+            'が':['ga'], 'ぎ':['gi'], 'ぐ':['gu'], 'げ':['ge'], 'ご':['go'],
+            'ざ':['za'], 'じ':['ji','zi'], 'ず':['zu'], 'ぜ':['ze'], 'ぞ':['zo'],
+            'だ':['da'], 'ぢ':['di'], 'づ':['du'], 'で':['de'], 'ど':['do'],
+            'ば':['ba'], 'び':['bi'], 'ぶ':['bu'], 'べ':['be'], 'ぼ':['bo'],
+            'ぱ':['pa'], 'ぴ':['pi'], 'ぷ':['pu'], 'ぺ':['pe'], 'ぽ':['po'],
+            'きゃ':['kya'], 'きゅ':['kyu'], 'きょ':['kyo'],
+            'しゃ':['sha','sya'], 'しゅ':['shu','syu'], 'しょ':['sho','syo'],
+            'ちゃ':['cha','tya'], 'ちゅ':['chu','tyu'], 'ちょ':['cho','tyo'],
+            'にゃ':['nya'], 'にゅ':['nyu'], 'にょ':['nyo'],
+            'ひゃ':['hya'], 'ひゅ':['hyu'], 'ひょ':['hyo'],
+            'みゃ':['mya'], 'みゅ':['myu'], 'みょ':['myo'],
+            'りゃ':['rya'], 'りゅ':['ryu'], 'りょ':['ryo'],
+            'ぎゃ':['gya'], 'ぎゅ':['gyu'], 'ぎょ':['gyo'],
+            'じゃ':['ja','zya','jya'], 'じゅ':['ju','zyu','jyu'], 'じょ':['jo','zyo','jyo'],
+            'びゃ':['bya'], 'びゅ':['byu'], 'びょ':['byo'],
+            'ぴゃ':['pya'], 'ぴゅ':['pyu'], 'ぴょ':['pyo'],
+            'ふぁ':['fa'], 'ふぃ':['fi'], 'ふぇ':['fe'], 'ふぉ':['fo'],
+            'てぃ':['thi','ti'], 'でぃ':['dhi','di'], 'ちぇ':['che'], 'じぇ':['je'],
+            'うぃ':['wi'], 'うぇ':['we'], 'うぉ':['who','wo'],
+            'っ':['xtu','ltu','xtsu','ltsu'],
+            'ゃ':['xya','lya'], 'ゅ':['xyu','lyu'], 'ょ':['xyo','lyo'],
+            'ぁ':['xa','la'], 'ぃ':['xi','li'], 'ぅ':['xu','lu'], 'ぇ':['xe','le'], 'ぉ':['xo','lo'],
+            'ー':['-'], '、':[','], '。':['.'], '！':['!'], '？':['?']
+        };
+
+        const KUNREI_PREFERRED = {
+            'し': ['si', 'shi'], 'ち': ['ti', 'chi'], 'つ': ['tu', 'tsu'], 'ふ': ['hu', 'fu'], 'じ': ['zi', 'ji'],
+            'しゃ': ['sya', 'sha'], 'しゅ': ['syu', 'shu'], 'しょ': ['syo', 'sho'],
+            'ちゃ': ['tya', 'cha'], 'ちゅ': ['tyu', 'chu'], 'ちょ': ['tyo', 'cho'],
+            'じゃ': ['zya', 'ja', 'jya'], 'じゅ': ['zyu', 'ju', 'jyu'], 'じょ': ['zyo', 'jo', 'jyo'],
+            'ぢ': ['di'], 'づ': ['du']
+        };
+
+        const HEPBURN_PREFERRED = {
+            'し': ['shi', 'si'], 'ち': ['chi', 'ti'], 'つ': ['tsu', 'tu'], 'ふ': ['fu', 'hu'], 'じ': ['ji', 'zi'],
+            'しゃ': ['sha', 'sya'], 'しゅ': ['shu', 'syu'], 'しょ': ['sho', 'syo'],
+            'ちゃ': ['cha', 'tya'], 'ちゅ': ['chu', 'tyu'], 'ちょ': ['cho', 'tyo'],
+            'じゃ': ['ja', 'zya', 'jya'], 'じゅ': ['ju', 'zyu', 'jyo'], 'じょ': ['jo', 'zyo', 'jyo']
+        };
+
+        function getRomajiOptions(kanaChar, style = 'kunrei') {
+            const rawOpts = KANA_ROMAJI_MAP[kanaChar];
+            if (!rawOpts) return null;
+            if (style === 'kunrei' && KUNREI_PREFERRED[kanaChar]) {
+                return [...KUNREI_PREFERRED[kanaChar]];
+            } else if (style === 'hepburn' && HEPBURN_PREFERRED[kanaChar]) {
+                return [...HEPBURN_PREFERRED[kanaChar]];
+            }
+            return [...rawOpts];
+        }
+
+        const COURSE_CATEGORIES = [
+            {
+                id: 'practice',
+                name: '<ruby>れんしゅう<rt></rt></ruby>',
+                icon: 'fa-graduation-cap',
+                color: 'sky',
+                courses: [
+                    { id: 'aiueo', name: '<ruby>あいうえお<rt></rt></ruby>' },
+                    { id: 'dakuon_handakuon', name: '<ruby>がざだばぱ<rt></rt></ruby>' },
+                    { id: 'sokuon_youon', name: '<ruby>っゃゅょ<rt></rt></ruby>' },
+                    { id: 'alphabet_symbols', name: 'アルファベット' },
+                    { id: 'romaji_train', name: '<ruby>ロー<rt>ろー</rt></ruby><ruby>マ<rt>ま</rt></ruby><ruby>字<rt>じ</rt></ruby>' }
+                ]
+            },
+            {
+                id: 'school',
+                name: '<ruby>教<rt>きょう</rt></ruby><ruby>科<rt>か</rt></ruby>・<ruby>学<rt>がく</rt></ruby><ruby>習<rt>しゅう</rt></ruby>',
+                icon: 'fa-book-open',
+                color: 'indigo',
+                courses: [
+                    { id: 'kokugo', name: '<ruby>国<rt>こく</rt></ruby><ruby>語<rt>ご</rt></ruby>' },
+                    { id: 'sansu', name: '<ruby>算<rt>さん</rt></ruby><ruby>数<rt>すう</rt></ruby>' },
+                    { id: 'rika', name: '<ruby>理<rt>り</rt></ruby><ruby>科<rt>か</rt></ruby>' },
+                    { id: 'shakai', name: '<ruby>社<rt>しゃ</rt></ruby><ruby>会<rt>かい</rt></ruby>' },
+                    { id: 'history_people', name: '<ruby>歴<rt>れき</rt></ruby><ruby>史<rt>し</rt></ruby>の<ruby>人<rt>じん</rt></ruby><ruby>物<rt>ぶつ</rt></ruby>' },
+                    { id: 'music', name: '<ruby>音<rt>おん</rt></ruby><ruby>楽<rt>がく</rt></ruby>' },
+                    { id: 'art', name: '<ruby>図<rt>ず</rt></ruby><ruby>工<rt>こう</rt></ruby>' },
+                    { id: 'pe', name: '<ruby>体<rt>たい</rt></ruby><ruby>育<rt>いく</rt></ruby>' },
+                    { id: 'school_items', name: '<ruby>学<rt>がっ</rt></ruby><ruby>校<rt>こう</rt></ruby>の<ruby>文<rt>ぶん</rt></ruby><ruby>具<rt>ぐ</rt></ruby>' },
+                    { id: 'school_lunch', name: '<ruby>学<rt>がっ</rt></ruby><ruby>校<rt>こう</rt></ruby><ruby>給<rt>きゅう</rt></ruby><ruby>食<rt>しょく</rt></ruby>' },
+                    { id: 'english_words', name: '<ruby>英<rt>えい</rt></ruby><ruby>単<rt>たん</rt></ruby><ruby>語<rt>ご</rt></ruby>' },
+                    { id: 'yojijukugo', name: '<ruby>四<rt>よん</rt></ruby><ruby>字<rt>じ</rt></ruby><ruby>熟<rt>じゅく</rt></ruby><ruby>語<rt>ご</rt></ruby>' },
+                    { id: 'kotowaza', name: 'ことわざ' },
+                    { id: 'kanyoku', name: '<ruby>慣<rt>かん</rt></ruby><ruby>用<rt>よう</rt></ruby><ruby>句<rt>く</rt></ruby>' },
+                    { id: 'space_astronomy', name: '<ruby>宇<rt>う</rt></ruby><ruby>宙<rt>ちゅう</rt></ruby>と<ruby>天<rt>てん</rt></ruby><ruby>体<rt>たい</rt></ruby>' },
+                    { id: 'human_body', name: '<ruby>人<rt>じん</rt></ruby><ruby>体<rt>たい</rt></ruby>のふしぎ' },
+                    { id: 'elements_science', name: '<ruby>元<rt>げん</rt></ruby><ruby>素<rt>そ</rt></ruby>と<ruby>科<rt>か</rt></ruby><ruby>学<rt>がく</rt></ruby>' },
+                    { id: 'world_history', name: '<ruby>世<rt>せ</rt></ruby><ruby>界<rt>かい</rt></ruby>史<rt>し</rt>' },
+                    { id: 'classical_quotes', name: '<ruby>古<rt>こ</rt></ruby><ruby>文<rt>ぶん</rt></ruby>・<ruby>名<rt>めい</rt></ruby><ruby>言<rt>げん</rt></ruby>' },
+                    { id: 'math_theorems', name: '<ruby>数<rt>すう</rt></ruby><ruby>学<rt>がく</rt></ruby>の<ruby>定<rt>てい</rt></ruby><ruby>理<rt>り</rt></ruby>' }
+                ]
+            },
+            {
+                id: 'geography',
+                name: '<ruby>地<rt>ち</rt></ruby><ruby>理<rt>り</rt></ruby>・<ruby>社<rt>しゃ</rt></ruby><ruby>会<rt>かい</rt></ruby>',
+                icon: 'fa-earth-asia',
+                color: 'emerald',
+                courses: [
+                    { id: 'prefectures', name: '<ruby>都<rt>と</rt></ruby><ruby>道<rt>どう</rt></ruby><ruby>府<rt>ふ</rt></ruby><ruby>県<rt>けん</rt></ruby>' },
+                    { id: 'capitals', name: '<ruby>県<rt>けん</rt></ruby><ruby>庁<rt>ちょう</rt></ruby><ruby>所<rt>しょ</rt></ruby><ruby>在<rt>ざい</rt></ruby><ruby>地<rt>ち</rt></ruby>' },
+                    { id: 'mountains', name: '<ruby>日<rt>に</rt></ruby><ruby>本<rt>ほん</rt></ruby>の<ruby>山<rt>やま</rt></ruby>' },
+                    { id: 'rivers', name: '<ruby>日<rt>に</rt></ruby><ruby>本<rt>ほん</rt></ruby>の<ruby>川<rt>かわ</rt></ruby>' },
+                    { id: 'lakes', name: '<ruby>日<rt>に</rt></ruby><ruby>本<rt>ほん</rt></ruby>の<ruby>湖<rt>みずうみ</rt></ruby>' },
+                    { id: 'asia_countries', name: 'アジアの<ruby>国<rt>くに</rt></ruby>' },
+                    { id: 'europe_countries', name: 'ヨーロッパの<ruby>国<rt>くに</rt></ruby>' },
+                    { id: 'americas_oceania', name: '<ruby>北<rt>ほく</rt></ruby><ruby>米<rt>べい</rt></ruby>・<ruby>南<rt>なん</rt></ruby><ruby>米<rt>べい</rt></ruby>・オセアニア' },
+                    { id: 'africa_countries', name: 'アフリカの<ruby>国<rt>くに</rt></ruby>' },
+                    { id: 'world_capitals', name: '<ruby>世<rt>せ</rt></ruby><ruby>界<rt>かい</rt></ruby>の<ruby>首<rt>しゅ</rt></ruby><ruby>都<rt>と</rt></ruby>' },
+                    { id: 'world_heritage', name: '<ruby>世<rt>せ</rt></ruby><ruby>界<rt>かい</rt></ruby>遺<rt>い</rt></ruby><ruby>産<rt>さん</rt></ruby>' },
+                    { id: 'japanese_castles', name: '<ruby>日<rt>に</rt></ruby><ruby>本<rt>ほん</rt></ruby>の<ruby>城<rt>しろ</rt></ruby>' },
+                    { id: 'shinkansen', name: '<ruby>新<rt>しん</rt></ruby><ruby>幹<rt>かん</rt></ruby><ruby>線<rt>せん</rt></ruby>・<ruby>特<rt>とっ</rt></ruby><ruby>急<rt>きゅう</rt></ruby>' },
+                    { id: 'traditional_crafts', name: '<ruby>伝<rt>でん</rt></ruby><ruby>統<rt>とう</rt></ruby><ruby>工<rt>こう</rt></ruby><ruby>芸<rt>げい</rt></ruby>' },
+                    { id: 'holidays_events', name: '<ruby>祝<rt>しゅく</rt></ruby><ruby>日<rt>じつ</rt></ruby>・<ruby>行<rt>ぎょう</rt></ruby><ruby>事<rt>じ</rt></ruby>' }
+                ]
+            },
+            {
+                id: 'food',
+                name: 'たべもの・スイーツ',
+                icon: 'fa-utensils',
+                color: 'rose',
+                courses: [
+                    { id: 'sushi', name: 'おすしのメニュー' },
+                    { id: 'japanese_food', name: '<ruby>日<rt>に</rt></ruby><ruby>本<rt>ほん</rt></ruby><ruby>料<rt>りょう</rt></ruby><ruby>理<rt>り</rt></ruby>' },
+                    { id: 'sweets', name: 'スイーツ' },
+                    { id: 'vegetables', name: 'やさい' },
+                    { id: 'fruits', name: 'くだもの' },
+                    { id: 'chinese_food', name: '<ruby>中<rt>ちゅう</rt></ruby><ruby>華<rt>か</rt></ruby><ruby>料<rt>りょう</rt></ruby><ruby>理<rt>り</rt></ruby>' },
+                    { id: 'western_food', name: '<ruby>洋<rt>よう</rt></ruby><ruby>食<rt>しょく</rt></ruby>・パスタ' },
+                    { id: 'fast_food', name: 'ファストフード' },
+                    { id: 'bread_bakery', name: 'パン・ベーカリー' },
+                    { id: 'drinks', name: '<ruby>飲<rt>の</rt></ruby>み<ruby>物<rt>もの</rt></ruby>' },
+                    { id: 'yakiniku', name: '<ruby>焼<rt>やき</rt></ruby><ruby>肉<rt>にく</rt></ruby>の<ruby>部<rt>ぶ</rt></ruby><ruby>位<rt>い</rt></ruby>' },
+                    { id: 'local_dishes', name: '<ruby>郷<rt>きょう</rt></ruby><ruby>土<rt>ど</rt></ruby><ruby>料<rt>りょう</rt></ruby><ruby>理<rt>り</rt></ruby>' },
+                    { id: 'world_dishes', name: '<ruby>世<rt>せ</rt></ruby><ruby>界<rt>かい</rt></ruby>の<ruby>名<rt>めい</rt></ruby><ruby>物<rt>ぶつ</rt></ruby><ruby>料<rt>りょう</rt></ruby>' },
+                    { id: 'snacks_candies', name: 'お<ruby>菓<rt>か</rt></ruby><ruby>子<rt>し</rt></ruby>・<ruby>駄<rt>だ</rt></ruby><ruby>菓<rt>か</rt></ruby><ruby>子<rt>し</rt></ruby>' },
+                    { id: 'spices_condiments', name: '<ruby>調<rt>ちょう</rt></ruby><ruby>味<rt>み</rt></ruby><ruby>料<rt>りょう</rt></ruby>・スパイス' }
+                ]
+            },
+            {
+                id: 'creatures',
+                name: '<ruby>生<rt>い</rt></ruby>き<ruby>物<rt>もの</rt></ruby>・<ruby>自<rt>じ</rt></ruby><ruby>然<rt>ぜん</rt></ruby>',
+                icon: 'fa-paw',
+                color: 'amber',
+                courses: [
+                    { id: 'land_animals', name: '<ruby>陸<rt>りく</rt></ruby>の<ruby>生<rt>い</rt></ruby>き<ruby>物<rt>もの</rt></ruby>' },
+                    { id: 'sea_creatures', name: '<ruby>海<rt>うみ</rt></ruby>の<ruby>生<rt>い</rt></ruby>き<ruby>物<rt>もの</rt></ruby>' },
+                    { id: 'birds', name: '<ruby>鳥<rt>とり</rt></ruby>のなかま' },
+                    { id: 'insects', name: '<ruby>昆<rt>こん</rt></ruby><ruby>虫<rt>ちゅう</rt></ruby>とむし' },
+                    { id: 'dinosaurs', name: '<ruby>恐<rt>きょう</rt></ruby><ruby>竜<rt>りゅう</rt></ruby>・<ruby>古<rt>こ</rt></ruby><ruby>生<rt>せい</rt></ruby><ruby>物<rt>ぶつ</rt></ruby>' },
+                    { id: 'dogs_cats', name: 'イヌ・ネコの<ruby>種<rt>しゅ</rt></ruby><ruby>類<rt>るい</rt></ruby>' },
+                    { id: 'deep_sea', name: '<ruby>深<rt>しん</rt></ruby><ruby>海<rt>かい</rt></ruby><ruby>生<rt>せい</rt></ruby><ruby>物<rt>ぶつ</rt></ruby>' },
+                    { id: 'plants_flowers', name: '<ruby>植<rt>しょく</rt></ruby><ruby>物<rt>ぶつ</rt></ruby>・お<ruby>花<rt>はな</rt></ruby>' },
+                    { id: 'trees_nuts', name: '<ruby>樹<rt>じゅ</rt></ruby><ruby>木<rt>もく</rt></ruby>・<ruby>木<rt>き</rt></ruby>の<ruby>実<rt>み</rt></ruby>' },
+                    { id: 'weather_climate', name: '<ruby>天<rt>てん</rt></ruby><ruby>気<rt>き</rt></ruby>・<ruby>気<rt>き</rt></ruby><ruby>象<rt>しょう</rt></ruby>' },
+                    { id: 'seasons_nature', name: '<ruby>季<rt>き</rt></ruby><ruby>節<rt>せつ</rt></ruby>・<ruby>四<rt>し</rt></ruby><ruby>季<rt>き</rt></ruby>' },
+                    { id: 'endangered_species', name: '<ruby>絶<rt>ぜつ</rt></ruby><ruby>滅<rt>めつ</rt></ruby><ruby>危<rt>き</rt></ruby><ruby>具<rt>ぐ</rt></ruby><ruby>種<rt>しゅ</rt></ruby>' },
+                    { id: 'dangerous_animals', name: '<ruby>危<rt>き</rt></ruby><ruby>険<rt>けん</rt></ruby>な<ruby>生<rt>せい</rt></ruby><ruby>物<rt>ぶつ</rt></ruby>' },
+                    { id: 'microorganisms', name: '<ruby>微<rt>び</rt></ruby><ruby>生<rt>せい</rt></ruby><ruby>物<rt>ぶつ</rt></ruby>・<ruby>細<rt>さい</rt></ruby><ruby>胞<rt>ほう</rt></ruby>' },
+                    { id: 'disasters_prevention', name: '<ruby>自<rt>じ</rt></ruby><ruby>然<rt>ぜん</rt></ruby><ruby>災<rt>さい</rt></ruby><ruby>害<rt>がい</rt></ruby>と<ruby>防<rt>ぼう</rt></ruby><ruby>災<rt>さい</rt></ruby>' }
+                ]
+            },
+            {
+                id: 'lifestyle',
+                name: '<ruby>暮<rt>く</rt></ruby>らし・お<ruby>事<rt>ごと</rt></ruby><ruby>事<rt></rt></ruby>・スポーツ',
+                icon: 'fa-briefcase',
+                color: 'teal',
+                courses: [
+                    { id: 'jobs_professions', name: 'いろいろなお<ruby>事<rt>ごと</rt></ruby><ruby>事<rt></rt></ruby>' },
+                    { id: 'baseball', name: '<ruby>野<rt>や</rt></ruby><ruby>球<rt>きゅう</rt></ruby>' },
+                    { id: 'soccer', name: 'サッカー' },
+                    { id: 'olympic_sports', name: 'オリンピック<ruby>競<rt>きょう</rt></ruby><ruby>技<rt>ぎ</rt></ruby>' },
+                    { id: 'home_items', name: '<ruby>家<rt>いえ</rt></ruby>の中にある<ruby>物<rt>もの</rt></ruby>' },
+                    { id: 'fashion_clothes', name: '<ruby>服<rt>ふく</rt></ruby>・ファッション' },
+                    { id: 'vehicles_transport', name: '<ruby>乗<rt>の</rt></ruby>り<ruby>物<rt>もの</rt></ruby>・<ruby>交<rt>こう</rt></ruby><ruby>通<rt>つう</rt></ruby>' },
+                    { id: 'city_buildings', name: '<ruby>街<rt>まち</rt></ruby>にある<ruby>建<rt>たて</rt></ruby><ruby>物<rt>もの</rt></ruby>' },
+                    { id: 'tools_stationery', name: '<ruby>道<rt>どう</rt></ruby><ruby>具<rt>ぐ</rt></ruby>・<ruby>文<rt>ぶん</rt></ruby><ruby>房<rt>ぼう</rt></ruby><ruby>具<rt>ぐ</rt></ruby>' },
+                    { id: 'medical_health', name: '<ruby>医<rt>い</rt></ruby><ruby>療<rt>ryou</rt></ruby>・<ruby>健<rt>けん</rt></ruby><ruby>康<rt>こう</rt></ruby>' },
+                    { id: 'musical_instruments', name: '<ruby>楽<rt>がく</rt></ruby><ruby>器<rt>き</rt></ruby>' },
+                    { id: 'hobbies_leisure', name: '<ruby>趣<rt>しゅ</rt></ruby><ruby>味<rt>み</rt></ruby>・レジャー' },
+                    { id: 'laws_rules', name: '<ruby>法<rt>ほう</rt></ruby><ruby>律<rt>りつ</rt></ruby>・ルール' },
+                    { id: 'safety_traffic', name: '<ruby>防<rt>ぼう</rt></ruby><ruby>犯<rt>はん</rt></ruby>・<ruby>交<rt>こう</rt></ruby><ruby>通<rt>つう</rt></ruby><ruby>安<rt>あん</rt></ruby><ruby>全<rt>ぜん</rt></ruby>' },
+                    { id: 'famous_athletes', name: 'アスリート・<ruby>名<rt>めい</rt></ruby><ruby>選<rt>せん</rt></ruby><ruby>手<rt>しゅ</rt></ruby>' }
+                ]
+            },
+            {
+                id: 'entertainment',
+                name: 'エンタメ・<ruby>物<rt>もの</rt></ruby><ruby>語<rt>がたり</rt></ruby>・<ruby>雑<rt>ざつ</rt></ruby><ruby>学<rt>がく</rt></ruby>',
+                icon: 'fa-icons',
+                color: 'purple',
+                courses: [
+                    { id: 'fairy_tales', name: '<ruby>昔<rt>むかし</rt></ruby><ruby>話<rt>ばなし</rt></ruby>・<ruby>童<rt>どう</rt></ruby><ruby>話<rt>わ</rt></ruby>' },
+                    { id: 'hard_kanji', name: '<ruby>難<rt>なん</rt></ruby><ruby>読<rt>どく</rt></ruby><ruby>漢<rt>かん</rt></ruby><ruby>字<rt>じ</rt></ruby>' },
+                    { id: 'palindromes', name: '<ruby>回<rt>かい</rt></ruby><ruby>文<rt>ぶん</rt></ruby>・<ruby>言<rt>こと</rt></ruby><ruby>葉<rt>ば</rt></ruby><ruby>遊<rt>あそ</rt></ruby>び' },
+                    { id: 'world_literature', name: '<ruby>世<rt>せ</rt></ruby><ruby>界<rt>かい</rt></ruby>の<ruby>名<rt>めい</rt></ruby><ruby>作<rt>さく</rt></ruby><ruby>文<rt>ぶん</rt></ruby><ruby>学<rt>がく</rt></ruby>' },
+                    { id: 'myths_legends', name: '<ruby>神<rt>しん</rt></ruby><ruby>話<rt>わ</rt></ruby>と<ruby>伝<rt>でん</rt></ruby><ruby>説<rt>せつ</rt></ruby>' },
+                    { id: 'uma_aliens', name: '未確認生物・<ruby>宇<rt>う</rt></ruby><ruby>宙<rt>ちゅう</rt></ruby><ruby>人<rt>じん</rt></ruby>' },
+                    { id: 'orchestra', name: 'オーケストラ' },
+                    { id: 'anime_manga_terms', name: 'アニメ・コミック<ruby>用<rt>よう</rt></ruby><ruby>語<rt>ご</rt></ruby>' },
+                    { id: 'game_terms', name: 'ゲーム<ruby>用<rt>よう</rt></ruby><ruby>語<rt>ご</rt></ruby>' },
+                    { id: 'movies_theater', name: '<ruby>映<rt>えい</rt></ruby><ruby>画<rt>が</rt></ruby>・<ruby>演<rt>えん</rt></ruby><ruby>劇<rt>げき</rt></ruby>' },
+                    { id: 'board_games', name: 'ボードゲーム' },
+                    { id: 'zodiac_birthstones', name: '<ruby>誕<rt>たん</rt></ruby><ruby>生<rt>じょう</rt></ruby><ruby>石<rt>せき</rt></ruby>と<ruby>星<rt>せい</rt></ruby><ruby>座<rt>ざ</rt></ruby>' },
+                    { id: 'color_names', name: '<ruby>色<rt>いろ</rt></ruby>の<ruby>名<rt>な</rt></ruby><ruby>前<rt>まえ</rt></ruby>' },
+                    { id: 'famous_sweets_prefecture', name: '<ruby>銘<rt>めい</rt></ruby><ruby>菓<rt>か</rt></ruby>・名物菓子' },
+                    { id: 'trivia_quiz', name: 'おもしろ<ruby>雑<rt>ざつ</rt></ruby><ruby>学<rt>がく</rt></ruby>' }
+                ]
+            }
+        ];
+
+        // [Display, Ruby (ふりがな), Typing Target (optional)]
+        const WORD_DATA = {
+            aiueo: [["あいうえお","あいうえお"],["かきくけこ","かきくけこ"],["さしすせそ","さしすせそ"],["たちつてと","たちつてと"],["なにぬねの","なにぬねの"],["はひふへほ","はひふへほ"],["まみむめも","まみむめも"],["やゆよ","やゆよ"],["らりるれろ","らりるれろ"],["わをん","わをん"]],
+            dakuon_handakuon: [["がぎぐげご","がぎぐげご"],["ざじずぜぞ","ざじずぜぞ"],["だぢづでど","だぢづでど"],["ばびぶべぼ","ばびぶべぼ"],["ぱぴぷぺぽ","ぱぴぷぺぽ"],["文房具","ぶんぼうぐ"],["電車","でんしゃ"],["ズボン","ずぼん"],["病院","びょういん"],["パンダ","ぱんだ"]],
+            sokuon_youon: [["きゃきゅきょ","きゃきゅきょ"],["しゃしゅしょ","しゃしゅしょ"],["ちゃちゅちょ","ちゃちゅちょ"],["学校","がっこう"],["切手","きって"],["雑誌","ざっし"],["切符","きっぷ"],["楽器","がっき"],["じゃがいも","じゃがいも"],["竜","りゅう"]],
+            alphabet_symbols: [["abcdefg","abcdefg"],["hijklmn","hijklmn"],["opqrstu","opqrstu"],["vwxyz","vwxyz"],["ABCDEFG","ABCDEFG"],["HIJKLMN","HIJKLMN"],["OPQRSTU","OPQRSTU"],["VWXYZ","VWXYZ"],["12345","12345"],["67890","67890"]],
+            romaji_train: [["かさ","かさ"],["つくえ","つくえ"],["はな","はな"],["そら","そら"],["うみ","うみ"],["いぬ","いぬ"],["ねこ","ねこ"],["とり","とり"],["かぜ","かぜ"],["ゆき","ゆき"]],
+            kokugo: [["国語","こくご"],["漢字","かんじ"],["文章","ぶんしょう"],["音読","おんどく"],["段落","だんらく"],["物語","ものがたり"],["詩","し"],["主語","しゅご"],["俳句","はいく"],["日記","にっき"]],
+            sansu: [["算数","さんすう"],["足し算","たしざん"],["引き算","ひきざん"],["掛け算","かけざん"],["割り算","わりざん"],["図形","ずけい"],["直角","ちょっかく"],["分数","ぶんすう"],["小数","しょうすう"],["角度","かくど"]],
+            rika: [["理科","りか"],["実験","じっけん"],["観察","かんさつ"],["昆虫","こんちゅう"],["水溶液","すいようえき"],["磁石","じしゃく"],["電気","でんき"],["種子","しゅし"],["蒸発","じょうはつ"],["植物","しょくぶつ"]],
+            shakai: [["社会","しゃかい"],["地図","ちず"],["日本","にほん"],["歴史","れきし"],["伝統","でんとう"],["工場","こうじょう"],["農業","のうぎょう"],["商店","しょうてん"],["交通","こうつう"],["都道府県","とどうふけん"]],
+            history_people: [["卑弥呼","ひみこ"],["聖徳太子","しょうとくたいし"],["織田信長","おだのぶなが"],["豊臣秀吉","とよとみひでよし"],["徳川家康","とくがわいえやす"],["坂本龍馬","さかもとりょうま"],["西郷隆盛","さいごうたかもり"],["福沢諭吉","ふくざわゆきち"],["紫式部","むらさきしきぶ"],["清少納言","せいしょうなごん"]],
+            music: [["音楽","おんがく"],["ドレミ","どれみ"],["リコーダー","りこーだー"],["合唱","がっしょう"],["ピアノ","ぴあの"],["木琴","もっきん"],["太鼓","たいこ"],["楽譜","がくふ"],["指揮","しき"],["旋律","せんりつ"]],
+            art: [["図工","ずこう"],["絵の具","えのぐ"],["画用紙","がようし"],["彫刻刀","ちょうこくとう"],["粘土","ねんど"],["色鉛筆","いろえんぴつ"],["水彩画","すいさいが"],["版画","はんが"],["工作","こうさく"],["デッサン","でっさん"]],
+            pe: [["体育","たいいく"],["かけっこ","かけっこ"],["跳び箱","とびばこ"],["鉄棒","てつぼう"],["水泳","すいえい"],["なわとび","なわとび"],["マット運動","まっとうんどう"],["ボール投げ","ぼーるなげ"],["リレー","りれー"],["持久走","じきゅうそう"]],
+            school_items: [["ランドセル","らんどせる"],["筆箱","ふでばこ"],["黒板","こくばん"],["教科書","きょうかしょ"],["ノート","のーと"],["上履き","うわばき"],["給食着","きゅうしょくぎ"],["体操服","たいそうふく"],["習字セット","しゅうじせっと"],["算数セット","さんすうせっと"]],
+            school_lunch: [["揚げパン","あげぱん"],["カレーライス","かれーらいす"],["ソフトめん","そふとめん"],["牛乳","ぎゅうにゅう"],["みそ汁","みそしる"],["唐揚げ","からあげ"],["サラダ","さらだ"],["ゼリー","ぜりー"],["ごはん","ごはん"],["フルーツポンチ","ふるーつぽんち"]],
+            // 🍎 【修正】英単語コース：上に日本語の読み（ルビ）を表示し、タイピングは英単語を打てるように対応
+            english_words: [["apple","あっぷる","apple"],["banana","ばなな","banana"],["school","すくーる","school"],["pencil","ぺんしる","pencil"],["friend","ふれんど","friend"],["cat","きゃっと","cat"],["dog","どっぐ","dog"],["book","ぶっく","book"],["bird","ばーど","bird"],["egg","えっぐ","egg"]],
+            yojijukugo: [["一石二鳥","いっせきにちょう"],["十人十色","じゅうにんといろ"],["温故知新","おんこちしん"],["試行錯誤","しこうさくご"],["一期一会","いちごいちえ"],["以心伝心","いしんでんしん"],["自由自在","じゆうじざい"],["一生懸命","いっしょうけんめい"],["四面楚歌","しめんそか"],["馬耳東風","ばじとうふう"]],
+            kotowaza: [["犬も歩けば棒に当たる","いぬもあるけばぼうにあたる"],["塵も積もれば山となる","ちりもつもればやまとなる"],["七転び八起き","ななころびやおき"],["猿も木から落ちる","さるもきからおちる"],["花より団子","はなよりだんご"],["石の上にも三年","いしのうえにもさんねん"],["笑う門には福来たる","わらうかどにはふくきたる"],["急がば回れ","いそがばまわれ"],["灯台下暗し","とうだいもとくらし"],["馬の耳に念仏","うまのみみにねんぶつ"]],
+            kanyoku: [["腹が立つ","はらがたつ"],["耳を傾ける","みみをかたむける"],["手を打つ","てをうつ"],["頭が上がらない","あたまがあがらない"],["胸を張る","むねをはる"],["足を引っ張る","あしをひっぱる"],["目が回る","めがまわる"],["口が滑る","くちがすべる"],["心が広い","こころがひろい"],["気が合う","きがあう"]],
+            space_astronomy: [["太陽","たいよう"],["月","つき"],["土星","どせい"],["銀河系","ぎんがけい"],["ブラックホール","ぶらっくほーる"],["地球","ちきゅう"],["火星","かせい"],["金星","きんせい"],["流れ星","ながれぼし"],["宇宙飛行士","うちゅうひこうし"]],
+            human_body: [["心臓","しんぞう"],["血液","けつえき"],["神経","しんけい"],["筋肉","きんにく"],["細胞","さいぼう"],["骨","ほね"],["肺","はい"],["胃","い"],["皮膚","ひふ"],["脳","のう"]],
+            elements_science: [["水素","すいそ"],["酸素","さんそ"],["二酸化炭素","にさんかたんそ"],["窒素","ちっそ"],["鉄","てつ"],["金","きん"],["銀","ぎん"],["銅","どう"],["炭素","たんそ"],["ヘリウム","へりうむ"]],
+            world_history: [["ピラミッド","ぴらみっど"],["産業革命","さんぎょうかくめい"],["ルネサンス","るねさんす"],["ローマ帝国","ろーまていこく"],["古代ギリシャ","こだいぎりしゃ"],["大航海時代","だいこうかいじだい"],["エジプト文明","えじぷとぶんめい"],["インダス文明","いんだすぶんめい"],["黄河文明","こうがぶんめい"],["メソポタミア文明","めそぽたみあぶんめい"]],
+            classical_quotes: [["春はあけぼの","はるはあけぼの"],["祇園精舎の鐘の声","ぎおんしょうじゃのかねのこえ"],["今は昔","いまはむかし"],["いずれの御時にか","いずれのおんときにか"],["月日は百代の過客","つきひははくたいのかかく"],["ゆく河の流れ","ゆくかわのながれ"],["つれづれなるままに","つれづれなるままに"],["色は匂へど","いろはにほへど"],["諸行無常の響きあり","しょぎょうむじょうのひびきあり"],["盛者必衰の理","じょうしゃひっすいのことわり"]],
+            math_theorems: [["三平方の定理","さんへいほうのていり"],["因数分解","いんすうぶんかい"],["方程式","ほうていしき"],["合同","ごうどう"],["相似","そうじ"],["比例","ひれい"],["反比例","はんぴれい"],["垂直","すいちょく"],["平行","へいこう"],["円周率","えんしゅうりつ"]],
+            prefectures: [["北海道","ほっかいどう"],["青森県","あおもりけん"],["岩手県","いわてけん"],["宮城県","みやぎけん"],["東京都","とうきょうと"],["秋田県","あきたけん"],["山形県","やまがたけん"],["福島県","ふくしまけん"],["茨城県","いばらきけん"],["栃木県","とちぎけん"]],
+            capitals: [["札幌市","さっぽろし"],["青森市","あおもりし"],["盛岡市","もりおかし"],["仙台市","せんだいし"],["新宿区","しんじゅくく"],["秋田市","あきたし"],["山形市","やまがたし"],["福島市","ふくしまし"],["水戸市","みとし"],["宇都宮市","うつのみやし"]],
+            mountains: [["富士山","ふじさん"],["北岳","きただけ"],["奥穂高岳","おくほたかだけ"],["阿蘇山","あそさん"],["槍ヶ岳","やりがたけ"],["乗鞍岳","のりくらだけ"],["白馬岳","しろうまだけ"],["立山","たてやま"],["浅間山","あさまやま"],["桜島","さくらじま"]],
+            rivers: [["信濃川","しなのがわ"],["利根川","とねがわ"],["石狩川","いしかりがわ"],["多摩川","たまがわ"],["四万十川","しまんとがわ"],["木曽川","きそがわ"],["吉野川","よしのがわ"],["淀川","よどがわ"],["阿賀野川","あがのがわ"],["天塩川","てしおがわ"]],
+            lakes: [["琵琶湖","びわこ"],["霞ヶ浦","かすみがうら"],["サロマ湖","さろまこ"],["猪苗代湖","いなわしろこ"],["摩周湖","ましゅうこ"],["田沢湖","たざわこ"],["十和田湖","とわだこ"],["中禅寺湖","ちゅうぜんじこ"],["宍道湖","しんじこ"],["浜名湖","はまなこ"]],
+            asia_countries: [["日本","にほん"],["韓国","かんこく"],["中国","ちゅうごく"],["タイ","たい"],["インド","いんど"],["ベトナム","べとなむ"],["フィリピン","ふぃりぴん"],["インドネシア","いんどねしあ"],["モンゴル","もんごる"],["シンガポール","しんがぽーる"]],
+            europe_countries: [["イギリス","いぎりす"],["フランス","ふらんす"],["ドイツ","どいつ"],["イタリア","いたりあ"],["スペイン","すぺいん"],["オランダ","おらんだ"],["スイス","すいす"],["ギリシャ","ぎりしゃ"],["ポルトガル","ぽるとがる"],["スウェーデン","すうぇーでん"]],
+            americas_oceania: [["アメリカ","あめりか"],["カナダ","かなだ"],["オーストラリア","おーすとらりあ"],["メキシコ","めきしこ"],["ブラジル","ぶらじる"],["アルゼンチン","あるぜんちん"],["チリ","ちり"],["ペルー","ぺるー"],["ニュージーランド","にゅーじーらんど"],["キューバ","きゅーば"]],
+            africa_countries: [["エジプト","えじぷと"],["ケニア","けにあ"],["南アフリカ","みなみあふりか"],["モロッコ","もろっこ"],["ナイジェリア","ないじぇりあ"],["エチオピア","えちおぴあ"],["タンザニア","たんざにあ"],["ガーナ","がーな"],["マダガスカル","まだがすかる"],["アルジェリア","あるじぇりあ"]],
+            world_capitals: [["ワシントン","わしんとん"],["ロンドン","ろんどん"],["パリ","ぱり"],["北京","ぺきん"],["東京","とうきょう"],["ソウル","そうる"],["ベルリン","べるりん"],["ローマ","ろーま"],["カイロ","かいろ"],["キャンベラ","きゃんべら"]],
+            world_heritage: [["万里の長城","ばんりのちょうじょう"],["マチュピチュ","まちゅぴちゅ"],["サグラダファミリア","さぐらだふぁみりあ"],["富士山","ふじさん"],["厳島神社","いつくしまじんじゃ"],["自由の女神","じゆうのめがみ"],["エッフェル塔","えっふぇるとう"],["タージマハル","たーじまはる"],["アンコールワット","あんこーるわっと"],["コロッセオ","ころっせお"]],
+            japanese_castles: [["姫路城","ひめじじょう"],["松本城","まつもとじょう"],["名古屋城","なごやじょう"],["熊本城","くまもとじょう"],["大阪城","おおさかじょう"],["江戸城","えどじょう"],["犬山城","いぬやまじょう"],["彦根城","ひこねじょう"],["高知城","こうちじょう"],["首里城","しゅりじょう"]],
+            shinkansen: [["のぞみ","のぞみ"],["はやぶさ","はやぶさ"],["こまち","こまち"],["かがやき","かがやき"],["はやて","はやて"],["やまびこ","やまびこ"],["とき","とき"],["たにがわ","たにがわ"],["つばさ","つばさ"],["さくら","さくら"]],
+            traditional_crafts: [["西陣織","にしじんおり"],["九谷焼","くたにやき"],["南部鉄器","なんぶてっき"],["有田焼","ありたやき"],["輪島塗","わじまぬり"],["江戸切子","えどきりこ"],["津軽塗","つがるぬり"],["益子焼","ましこやき"],["備前焼","びぜんやき"],["京友禅","きょうゆうぜん"]],
+            holidays_events: [["元日","がんじつ"],["こどもの日","こどものひ"],["敬老の日","けいろうのひ"],["成人の日","せいじんのひ"],["建国記念の日","けんこくきねんのひ"],["海の日","うみのひ"],["山の日","やまのひ"],["文化の日","ぶんかのひ"],["勤労感謝の日","きんろうかんしゃのひ"],["七夕","たなばた"]],
+            sushi: [["マグロ","まぐろ"],["サーモン","さーもん"],["エビ","えび"],["イカ","いか"],["タコ","たこ"],["ウニ","うに"],["アナゴ","あなご"],["カンパチ","かんぱち"],["イクラ","いくら"],["玉子","たまご"]],
+            japanese_food: [["天ぷら","てんぷら"],["すき焼き","すきやき"],["刺身","さしみ"],["うどん","うどん"],["おにぎり","おにぎり"],["焼き魚","やきざかな"],["納豆","なっとう"],["漬物","つけもの"],["茶碗蒸し","ちゃわんむし"],["とんかつ","とんかつ"]],
+            sweets: [["ショートケーキ","しょーとけーき"],["プリン","ぷりん"],["シュークリーム","しゅーくりーむ"],["チョコレート","ちょこれーと"],["アイスクリーム","あいすくりーむ"],["ドーナツ","どーなつ"],["クッキー","くっきー"],["パフェ","ぱふぇ"],["マカロン","まかろん"],["モンブラン","もんぶらん"]],
+            vegetables: [["キャベツ","きゃべつ"],["トマト","とまと"],["キュウリ","きゅうり"],["ニンジン","にんじん"],["ダイコン","だいこん"],["ゴボウ","ごぼう"],["レタス","れたす"],["ピーマン","ぴーまん"],["カボチャ","かぼちゃ"],["タマネギ","たまねぎ"]],
+            fruits: [["リンゴ","りんご"],["バナナ","ばなな"],["イチゴ","いちご"],["ブドウ","ぶどう"],["モモ","もも"],["サクランボ","さくらんぼ"],["メロン","めろん"],["パイナップル","ぱいなっぷる"],["ミカン","みかん"],["キウイ","きうい"]],
+            chinese_food: [["餃子","ぎょうざ"],["麻婆豆腐","まーぼーどうふ"],["チャーはん","ちゃーはん"],["小籠包","しょうろんぽう"],["ラーメン","らーめん"],["シュウマイ","しゅうまい"],["エビチリ","えびちり"],["青椒肉絲","ちんじゃおろーす"],["杏仁豆腐","あんにんどうふ"],["肉まん","にくまん"]],
+            western_food: [["ハンバーグ","はんばーぐ"],["カルボナーラ","かるぼなーら"],["オムライス","おむらいす"],["グラタン","ぐらたん"],["ドリア","どりあ"],["ナポリタン","なぽりたん"],["ビーフシチュー","びーふしちゅー"],["コロッケ","ころっけ"],["エビフライ","えびふらい"],["ミートソース","みーとそーす"]],
+            fast_food: [["ハンバーガー","はんばーがー"],["フライドポテト","ふらいどぽてと"],["チキン","ちきん"],["ピザ","ぴざ"],["ホットドッグ","ほっとどっぐ"],["ナゲット","なげっと"],["サンドイッチ","さんどいっち"],["タコス","たこす"],["コーラ","こーら"],["フライドチキン","ふらいどちきん"]],
+            bread_bakery: [["食パン","しょくぱん"],["クロワッサン","くろわっさん"],["メロンパン","めろんぱん"],["あんぱん","あんぱん"],["カレーパン","かれーぱん"],["バゲット","ばげっと"],["ベーグル","べーぐる"],["デニッシュ","でにっしゅ"],["ジャムパン","じゃむぱん"],["クリームパン","くりーむぱん"]],
+            drinks: [["オレンジジュース","おれんじじゅーす"],["緑茶","りょくちゃ"],["紅茶","こうちゃ"],["甘酒","あまざけ"],["サイダー","さいだー"],["ココア","ここあ"],["麦茶","むぎちゃ"],["スポーツドリンク","すぽーつどりんく"],["レモネード","れもねーど"],["タピオカ","たぴおか"]],
+            yakiniku: [["カルビ","かるび"],["ロース","ろーす"],["タン","たん"],["ハラミ","はらみ"],["セセリ","せせり"],["ミノ","みの"],["レバー","ればー"],["ホルモン","ほるもん"],["豚バラ","ぶたばら"],["鶏もも","とりもも"]],
+            local_dishes: [["たこ焼き","たこやき"],["お好み焼き","おこのみやき"],["きりたんぽ","きりたんぽ"],["もんじゃ焼き","もんじゃやき"],["ほうとう","ほうとう"],["わんこそば","わんこそば"],["ジンギスカン","じんぎすかん"],["讃岐うどん","さぬきうどん"],["明石焼き","あかしやき"],["味噌煮込みうどん","みそにこみうどん"]],
+            world_dishes: [["パエリア","ぱえりあ"],["トムヤムクン","とむやむくん"],["フォー","ふぉー"],["キムチ","きむち"],["ナン","なん"],["ボルシチ","ぼるしち"],["ガパオライス","がぱおらいす"],["ケバブ","けばぶ"],["ジャンバラヤ","じゃんばらや"],["プーティン","ぷーてぃん"]],
+            snacks_candies: [["ポテトチップス","ぽてとちっぷす"],["せんべい","せんべい"],["ラムネ","らむね"],["ガム","がむ"],["グミ","ぐみ"],["綿菓子","わたがし"],["あめ","あめ"],["カステラ","かすてら"],["大福","だいふく"],["ようかん","ようかん"]],
+            spices_condiments: [["醤油","しょうゆ"],["味噌","みそ"],["わさび","わさび"],["ラー油","らーゆ"],["塩","しお"],["砂糖","さとう"],["ケチャップ","けちゃっぷ"],["マヨネーズ","まよねーず"],["七味唐辛子","しちみとうがらし"],["山椒","さんしょう"]],
+            land_animals: [["ライオン","らいおん"],["キリン","きりん"],["ゾウ","ぞう"],["シマウマ","しまうま"],["コアラ","こあら"],["カンガルー","かんがるー"],["ウサギ","うさぎ"],["リス","りす"],["タヌキ","たぬき"],["オオカミ","おおかみ"]],
+            sea_creatures: [["イルカ","いるか"],["クジラ","くじら"],["マンボウ","まんぼう"],["タコ","たこ"],["サメ","さめ"],["エイ","えい"],["ヒトデ","ひとで"],["ウミガメ","うみがめ"],["カクレクマノミ","かくれくまのみ"],["ジンベエザメ","じんべえざめ"]],
+            birds: [["スズメ","すずめ"],["ツバメ","つばめ"],["フクロウ","ふくろう"],["ペンギン","ぺんぎん"],["ハト","はと"],["カラス","からす"],["ペリカン","ぺりかん"],["キツツキ","きつつき"],["ハヤブサ","はやぶさ"],["ダチョウ","だちょう"]],
+            insects: [["カブトムシ","かぶとむし"],["クワガタ","くわがた"],["テントウムシ","てんとうむし"],["チョウ","ちょう"],["セミ","せみ"],["バッタ","ばった"],["アリ","あり"],["ハチ","はち"],["ホタル","ほたる"],["カマキリ","かまきり"]],
+            dinosaurs: [["ティラノサウルス","てぃらのさうるす"],["トリケラトプス","とりけらとぷす"],["ステゴサウルス","すてごさうるす"],["ブラキオサウルス","ぶらきおさうるす"],["スピノサウルス","すぴのさうるす"],["アンキロサウルス","あんきろさうるす"],["プテラノドン","ぷてらのどん"],["モササウルス","もささうるす"],["パラサウロロフス","ぱらさうろろふす"],["アロサウルス","あろさうるす"]],
+            dogs_cats: [["柴犬","しばいぬ"],["トイプードル","といぷーどる"],["三毛猫","みけねこ"],["ダックスフンド","だっくすふんど"],["ゴールデンレトリバー","ごーるでんれとりばー"],["チワワ","ちわわ"],["ポメラニアン","ぽめらにあん"],["アメリカンショートヘア","あめりかんしょーとへあ"],["スコティッシュフォールド","すこてぃっしゅふぉーるど"],["黒猫","くろねこ"]],
+            deep_sea: [["ダイオウグソクムシ","だいおうぐそくむし"],["リュウグウノツカイ","りゅうぐうのつかい"],["メンダコ","めんだこ"],["ダイオウイカ","だいおういか"],["クリオネ","くりおね"],["チョウチンアンコウ","ちょうちんあんこう"],["シーラカンス","しーらかんす"],["オウムガイ","おうむがい"],["ミツクリザメ","みつくりざめ"],["ホタルイカ","ほたるいか"]],
+            plants_flowers: [["ヒマワリ","ひまわり"],["チューリップ","ちゅーりっぷ"],["タンポポ","たんぽぽ"],["コスモス","こすもす"],["バラ","ばら"],["スイセン","すいせん"],["ユリ","ゆり"],["マーガレット","まーがれっと"],["パンジー","ぱんじー"],["クローバー","くろーばー"]],
+            trees_nuts: [["ドングリ","どんぐり"],["サクラ","さくら"],["イチョウ","いちょう"],["クヌギ","くぬぎ"],["マツ","まつ"],["スギ","すぎ"],["ケヤキ","けやき"],["クスノキ","くすのき"],["モミジ","もみじ"],["クリ","くり"]],
+            weather_climate: [["快晴","かいせい"],["夕立","ゆうだち"],["台風","たいふう"],["積乱雲","せきらんうん"],["虹","にじ"],["雪","ゆき"],["霧","きり"],["雷","かみなり"],["ひょう","ひょう"],["猛暑","もうしょ"]],
+            seasons_nature: [["新緑","しんりょく"],["紅葉","こうよう"],["初雪","はつゆき"],["桜前線","さくらぜんせん"],["花火","はなび"],["お花見","おはなみ"],["雪だるま","ゆきだるま"],["落ち葉","おちば"],["つらら","つらら"],["入道雲","にゅうどうぐも"]],
+            // 🚨 【修正】イリオモテヤマネコの読みデータをすべてひらがなに修正（カタカナによる停止バグ解消）
+            endangered_species: [["トキ","とき"],["ヤンバルクイナ","やんばるくいな"],["イリオモテヤマネコ","いりおもてやまねこ"],["ライチョウ","らいちょう"],["コウノトリ","こうのとり"],["ニホンカワウソ","にほんかわうそ"],["ツシマヤマネコ","つしまやまねこ"],["シマフクロウ","しまふくろう"],["アカウミガメ","あかうみがめ"],["オオサンショウウオ","おおさんしょううお"]],
+            dangerous_animals: [["ヒグマ","ひぐま"],["スズメバチ","すずめばち"],["ハブ","はぶ"],["アシナガバチ","あしながばち"],["ムカデ","むかで"],["サソリ","さそり"],["クラゲ","くらげ"],["アカエイ","あかえい"],["ゴケグモ","ごけぐも"],["マムシ","まむし"]],
+            microorganisms: [["ミドリムシ","みどりむし"],["ゾウリムシ","ぞうりむし"],["アメーバ","あめーば"],["ミカヅキモ","みかづきも"],["ボルボックス","ぼるぼっくす"],["プランクトン","ぷらんくとん"],["酵母","こうぼ"],["乳酸菌","にゅうさんきん"],["大腸菌","だいちょうきん"],["ウイルス","ういるす"]],
+            disasters_prevention: [["避難訓練","ひなんくんれん"],["防災グッズ","ぼうさいぐっず"],["地震","じしん"],["津波","つなみ"],["洪水","こうずい"],["土砂崩れ","どしゃくずれ"],["非常食","ひじょうしょく"],["懐中電灯","かいちゅうでんとう"],["防災頭巾","ぼうさいずきん"],["避難所","ひなんじょ"]],
+            jobs_professions: [["パイロット","ぱいろっと"],["消防士","しょうぼうし"],["医師","いし"],["警察官","けいさつかん"],["教師","きょうし"],["看護師","かんごし"],["料理人","りょうりにん"],["農家","のうか"],["大工","だいく"],["美容師","びようし"]],
+            baseball: [["ホームラン","ほーむらん"],["ストライク","すとらいく"],["ピッチャー","ぴっちゃー"],["ファウル","ふぁうる"],["デッドボール","でっどぼーる"],["満塁","まんるい"],["盗塁","とうるい"],["変化球","へんかきゅう"],["バッテリー","ばってりー"],["キャッチャー","きゃっちゃー"]],
+            soccer: [["フリーキック","ふりーきっく"],["ゴールキーパー","ごーるきーぱー"],["ハットトリック","はっととりっく"],["ドリブル","どりぶる"],["シュート","しゅーと"],["パス","ぱす"],["オフサイド","おふさいど"],["コーナーキック","こーなーきっく"],["ペナルティキック","ぺなるてぃきっく"],["キャプテン","きゃぷてん"]],
+            olympic_sports: [["陸上競技","りくじょうきょうぎ"],["体操","たいそう"],["フィギュアスケート","ふぃぎゅあすけーと"],["競泳","きょうえい"],["柔道","じゅうどう"],["バスケットボール","ばすけっとぼーる"],["バレーボール","ばれーぼーる"],["卓球","たっきゅう"],["バドミントン","ばどみんとん"],["スケートボード","すけーとぼーど"]],
+            home_items: [["冷蔵庫","れいぞうこ"],["洗濯機","せんたくき"],["電子レンジ","でんしれんじ"],["テレビ","てれび"],["ソファ","そふぁ"],["ベッド","べっど"],["机","つくえ"],["椅子","いす"],["時計","とけい"],["掃除機","そうじき"]],
+            fashion_clothes: [["Tシャツ","てぃーしゃつ"],["ジーンズ","じーんず"],["スニーカー","すにーかー"],["帽子","ぼうし"],["手袋","てぶくろ"],["マフラー","まふらー"],["スカート","すかーと"],["ワンピース","わんぴーす"],["パジャマ","ぱじゃま"],["制服","せいふく"]],
+            vehicles_transport: [["パトカー","ぱとかー"],["救急車","きゅうきゅうしゃ"],["新幹線","しんかんせん"],["消防車","しょうぼうしゃ"],["トラック","とらっく"],["バス","ばす"],["タクシー","たくしー"],["自転車","じてんしゃ"],["飛行機","ひこうき"],["船","ふね"]],
+            city_buildings: [["図書館","としょかん"],["郵便局","ゆうびんきょく"],["水族館","すいぞくかん"],["学校","がっこう"],["公園","こうえん"],["駅","えき"],["銀行","ぎんこう"],["交番","こうばん"],["スーパー","すーぱー"],["美術館","びじゅつかん"]],
+            tools_stationery: [["ハサミ","はさみ"],["ホッチキス","ほっちきす"],["消しゴム","けしごむ"],["鉛筆","えんぴつ"],["定規","じょうぎ"],["のり","のり"],["セロテープ","せろてーぷ"],["クレヨン","くれよん"],["筆","ふで"],["コンパス","こんぱす"]],
+            medical_health: [["体温計","たいおんけい"],["マスク","ますく"],["うがい","うがい"],["歯磨き","はみがき"],["手洗い","てあらい"],["睡眠","すいみん"],["運動","うんどう"],["包帯","ほうたい"],["消毒","しょうどく"],["注射","ちゅうしゃ"]],
+            musical_instruments: [["バイオリン","ばいおりん"],["トランペット","とらんぺっと"],["ドラム","どらむ"],["ギター","ぎたー"],["ハーモニカ","はーもにか"],["カスタネット","かすたねっと"],["タンバリン","たんばりん"],["オルガン","おるがん"],["ハープ","はーぷ"],["チェロ","ちぇろ"]],
+            hobbies_leisure: [["キャンプ","きゃんぷ"],["釣り","つり"],["読書","どくしょ"],["カメラ","かめら"],["ピクニック","ぴくにっく"],["ハイキング","はいきんぐ"],["ジョギング","じょぎんぐ"],["ガーデニング","がーでにんぐ"],["プラモデル","ぷらもでる"],["お菓子作り","おかしづくり"]],
+            laws_rules: [["信号機","しんごうき"],["横断歩道","おうだんほどう"],["ルール","るーる"],["一時停止","いちじていし"],["制限速度","せいげんそくど"],["シートベルト","しーとべると"],["歩行者優先","ほこうしゃゆうせん"],["立入禁止","たちいりきんし"],["駐車禁止","ちゅうしゃきんし"],["撮影禁止","さつえいきんし"]],
+            safety_traffic: [["防犯ブザー","ぼうはんぶざー"],["ヘルメット","へるめっと"],["反射板","はんしゃばん"],["踏切","ふみきり"],["信号","しんごう"],["止まれ","とまれ"],["飛び出し注意","とびだしちゅうい"],["スクールゾーン","すくーるぞーん"],["安全確認","あんぜんかくにん"],["左右確認","さゆうかくにん"]],
+            famous_athletes: [["金メダリスト","きんめだりすと"],["MVP","えむぶいぴー"],["プロ選手","ぷろせんしゅ"],["サッカー選手","さっかーせんしゅ"],["野球選手","やきゅうせんしゅ"],["水泳選手","すいえいせんしゅ"],["陸上選手","りくじょうせんしゅ"],["体操選手","たいそうせんしゅ"],["世界記録","せかいきろく"],["日本代表","にほんだいひょう"]],
+            fairy_tales: [["桃太郎","ももたろう"],["浦島太郎","うらしまたろう"],["かぐや姫","かぐやひめ"],["シンデレラ","しんでれら"],["白雪姫","しらゆきひめ"],["赤ずきん","あかずきん"],["ヘンゼルとグレーテル","へんぜるとぐれーてる"],["三匹の子ぶた","さんびきのこぶた"],["ジャックと豆の木","じゃっくとまめのき"],["金太郎","きんたろう"]],
+            hard_kanji: [["薔薇","ばら"],["大人気","おとなげ"],["海老","えび"],["紫陽花","あじさい"],["葡萄","ぶどう"],["檸檬","れもん"],["土産","みやげ"],["挨拶","あいさつ"],["曖昧","あいまい"],["眼鏡","めがね"]],
+            palindromes: [["竹藪焼けた","たけやぶやけた"],["しんぶんし","しんぶんし"],["わたし負けましたわ","わたしまけましたわ"],["夜熊来るよ","よるくまくるよ"],["まさか逆さま","まさかさかさま"],["トマト","とまと"],["イカ食べたかい","いかたべたかい"],["卵がまた","たまごがまた"],["歌う","うたう"],["弱いわよ","よわいわよ"]],
+            world_literature: [["走れメロス","はしれめろす"],["銀河鉄道の夜","ぎんがてつどうのよる"],["星の王子さま","ほしのおうじさま"],["不思議の国のアリス","ふしぎのくにのありす"],["クリスマス・キャロル","くりすますきゃろる"],["ピーターパン","ぴーたーぱん"],["ロミオとジュリエット","ろみおとじゅりえっと"],["坊っちゃん","ぼっちゃん"],["注文の多い料理店","ちゅうもんのおおいりょうりてん"],["グスコーブドリの伝記","ぐすこーぶどりのでんき"]],
+            myths_legends: [["ゼウス","ぜうす"],["ヤマタノオロチ","やまたのおろち"],["ポセイドン","ぽせいどん"],["アポロン","あぽろん"],["ヘラクレス","へらくれす"],["イカロス","いかろす"],["天照大神","あまてらすおおみかみ"],["スサノオ","すさのお"],["ペガサス","ぺがさす"],["ユニコーン","ゆにこーん"]],
+            uma_aliens: [["カッパ","かっぱ"],["ツチノコ","つちのこ"],["ビッグフット","びっぐふっと"],["宇宙人","うちゅうじん"],["UFO","ゆーふぉー"],["ネッシー","ねっしー"],["雪男","ゆきおとこ"],["チュパカブラ","ちゅぱかぶら"],["モスマン","もすまん"],["クラーケン","くらーけん"]],
+            orchestra: [["指揮者","しきしゃ"],["交響曲","こうきょうきょく"],["フルート","ふるーと"],["ビオラ","びおら"],["コントラバス","こんとらばす"],["オーボエ","おーぼえ"],["クラリネット","くらりねっと"],["ホルン","ほるん"],["ティンパニ","てぃんぱに"],["チェレスタ","ちぇれすた"]],
+            anime_manga_terms: [["必殺技","ひっさつわざ"],["主人公","しゅじんこう"],["ライバル","らいばる"],["変身","へんしん"],["魔法","まほう"],["冒険","ぼうけん"],["仲間","なかま"],["敵","てき"],["呪文","じゅもん"],["剣","けん"]],
+            game_terms: [["レベルアップ","れべるあっぷ"],["セーブデータ","せーぶでーた"],["裏技","うらわざ"],["アイテム","あいてむ"],["ボス","ぼす"],["ステージ","すてーじ"],["スコア","すこあ"],["コイン","こいん"],["マップ","まっぷ"],["クエスト","くえすと"]],
+            movies_theater: [["映画館","えいがかん"],["ポップコーン","ぽっぷこーん"],["スクリーン","すくりーん"],["主演","しゅえん"],["監督","かんとく"],["舞台","ぶたい"],["観客","かんきゃく"],["チケット","ちけっと"],["予告編","よこくへん"],["エンドロール","えんどろーる"]],
+            board_games: [["将棋","しょうぎ"],["囲碁","いご"],["オセロ","おせろ"],["チェス","ちぇす"],["トランプ","とらんぷ"],["すごろく","すごろく"],["ドミノ","どみの"],["パズル","ぱずる"],["カードゲーム","かーどげーむ"],["百人一首","ひゃくにんいっしゅ"]],
+            zodiac_birthstones: [["ダイヤモンド","だいやもんど"],["ルビー","るびー"],["サファイア","さふぁいあ"],["エメラルド","えめらるど"],["パール","ぱーる"],["トパーズ","とぱーず"],["アメジスト","あめじすと"],["ガーネット","がーねっと"],["アクアマリン","あくあまりん"],["オパール","おぱーる"]],
+            color_names: [["茜色","あかねいろ"],["群青色","ぐんじょういろ"],["山吹色","やまぶきいろ"],["桃色","ももいろ"],["水色","みずいろ"],["黄緑","きみどり"],["紫","むらさき"],["オレンジ色","おれんじいろ"],["金色","きんいろ"],["銀色","ぎんいろ"]],
+            famous_sweets_prefecture: [["八ツ橋","やつはし"],["もみじ饅頭","もみじまんじゅう"],["ちんすこう","ちんすこう"],["萩の月","はぎのつき"],["博多通りもん","はかたとおりもん"],["ういろう","ういろう"],["かりんとう","かりんとう"],["雷おこし","かみなりおこし"],["阿闍梨餅","あじゃりもち"],["桔梗信玄餅","ききょうしんげんもち"]],
+            trivia_quiz: [["豆知識","まめちしき"],["なるほど","なるほど"],["雑学王","ざつがくおう"],["クイズ","くいず"],["ひらめき","ひらめき"],["ナゾナゾ","なぞなぞ"],["常識","じょうしき"],["びっくり","びっくり"],["発見","はっけん"],["記録","きろく"]]
+        };
+
+        const DEFAULT_UNLOCKED = ['aiueo', 'dakuon_handakuon', 'sokuon_youon', 'kokugo'];
+
+        function getCourseWords(courseId) {
+            return WORD_DATA[courseId] || WORD_DATA['aiueo'];
+        }
+
+        let state = {
+            unlockedCourses: [...DEFAULT_UNLOCKED],
+            coursePlayCounts: {},
+            selectedCourse: 'aiueo',
+            selectedTime: 60,
+            soundOn: true,
+            soundMode: '1',
+            bgmOn: true,
+            rubyOn: true,
+            romajiStyle: 'kunrei',
+            keyboardCase: 'lowercase',
+            totalScore: 0,
+            loginStreak: 1,
+            highScores: {},
+            courseTotalScores: {},
+            courseMaxWpm: {},
+            missedKeyCounts: {},
+            viewMode: 'categories'
+        };
+
+        let game = {
+            active: false,
+            courseId: '',
+            words: [],
+            wordIndex: 0,
+            currWord: null,
+            nodes: [],
+            nodeIndex: 0,
+            score: 0,
+            timer: 60,
+            timerInterval: null,
+            correctCount: 0,
+            missCount: 0,
+            startTime: 0
+        };
+
+        function loadState() {
+            try {
+                const saved = localStorage.getItem('typing_rush_state');
+                if (saved) {
+                    const parsed = safeJsonParse(saved, null);
+                    if (parsed && typeof parsed === 'object') {
+                        state = { ...state, ...parsed };
+                    }
+                }
+            } catch (e) {}
+
+            if (!Array.isArray(state.unlockedCourses) || state.unlockedCourses.length === 0) {
+                state.unlockedCourses = [...DEFAULT_UNLOCKED];
+            }
+            DEFAULT_UNLOCKED.forEach(id => {
+                if (!state.unlockedCourses.includes(id)) state.unlockedCourses.push(id);
+            });
+            if (!state.highScores || typeof state.highScores !== 'object') state.highScores = {};
+            if (!state.coursePlayCounts || typeof state.coursePlayCounts !== 'object') state.coursePlayCounts = {};
+            if (!state.courseTotalScores || typeof state.courseTotalScores !== 'object') state.courseTotalScores = {};
+            if (!state.courseMaxWpm || typeof state.courseMaxWpm !== 'object') state.courseMaxWpm = {};
+            if (!state.missedKeyCounts || typeof state.missedKeyCounts !== 'object') state.missedKeyCounts = {};
+            if (!state.soundMode) state.soundMode = '1';
+            if (state.bgmOn === undefined) state.bgmOn = true;
+
+            sound.soundMode = state.soundMode;
+            sound.bgmOn = state.bgmOn;
+
+            try {
+                const lastLogin = localStorage.getItem('typing_rush_last_login_date');
+                const today = new Date().toDateString();
+                if (lastLogin !== today) {
+                    const yesterday = new Date(Date.now() - 86400000).toDateString();
+                    if (lastLogin === yesterday) {
+                        state.loginStreak = (state.loginStreak || 1) + 1;
+                    } else if (lastLogin) {
+                        state.loginStreak = 1;
+                    }
+                    localStorage.setItem('typing_rush_last_login_date', today);
+                    saveState();
+                }
+            } catch (e) {}
+        }
+
+        function saveState() {
+            try {
+                localStorage.setItem('typing_rush_state', JSON.stringify(state));
+            } catch (e) {}
+        }
+
+        function getPlainTitle(str) {
+            if (!str) return '';
+            return str.replace(/<ruby>(.*?)<rt>.*?<\/rt><\/ruby>/g, '$1');
+        }
+
+        function renderRubyTitle(str) {
+            if (!str) return '';
+            return state.rubyOn ? str : getPlainTitle(str);
+        }
+
+        function updateHeaderStats() {
+            const unlockedEl = document.getElementById('unlocked-count-text');
+            const totalScoreEl = document.getElementById('total-score-text');
+            const streakEl = document.getElementById('streak-text');
+
+            if (unlockedEl) unlockedEl.textContent = state.unlockedCourses ? state.unlockedCourses.length : 3;
+            if (totalScoreEl) totalScoreEl.textContent = state.totalScore || 0;
+            if (streakEl) streakEl.textContent = state.loginStreak || 1;
+        }
+
+        function renderDailyMessage() {
+            const messages = [
+                "毎日タイピングを続けると、どんどん指が速くなるよ！",
+                "落ち着いて、画面を見てリラックスして打とう！",
+                "好きなコースを何回もプレイしてスコアアップを目指そう！",
+                "間違えても大丈夫！何度もチャレンジして覚えよう！"
+            ];
+            const msg = messages[Math.floor(Math.random() * messages.length)];
+            const el = document.getElementById('daily-message-text');
+            if (el) el.textContent = msg;
+        }
+
+        function renderCategories() {
+            const container = document.getElementById('categories-container');
+            if (!container) return;
+            container.innerHTML = '';
+
+            if (!Array.isArray(state.unlockedCourses)) {
+                state.unlockedCourses = [...DEFAULT_UNLOCKED];
+            }
+
+            if (state.viewMode === 'categories') {
+                COURSE_CATEGORIES.forEach(cat => {
+                    const section = document.createElement('div');
+                    section.className = 'bg-white/80 rounded-2xl p-4 shadow-sm border border-slate-100 mb-4';
+
+                    const header = document.createElement('div');
+                    header.className = 'flex items-center gap-2 mb-3 font-extrabold text-base sm:text-lg text-slate-700';
+                    header.innerHTML = `<i class="fa-solid ${cat.icon} text-${cat.color}-500"></i> ${renderRubyTitle(cat.name)}`;
+                    section.appendChild(header);
+
+                    const grid = document.createElement('div');
+                    grid.className = 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2 sm:gap-3';
+
+                    cat.courses.forEach(course => {
+                        const isUnlocked = state.unlockedCourses.includes(course.id);
+                        const isSelected = state.selectedCourse === course.id;
+                        const highScore = state.highScores[course.id] || 0;
+                        const playCount = state.coursePlayCounts[course.id] || 0;
+
+                        const card = document.createElement('div');
+                        card.dataset.courseId = course.id;
+                        card.className = `px-2.5 py-1 rounded-xl border transition cursor-pointer flex items-center justify-between min-h-[28px] sm:min-h-[32px] ${
+                            !isUnlocked
+                                ? 'bg-slate-100 border-slate-200 text-slate-400 opacity-75'
+                                : isSelected
+                                ? 'bg-sky-500 text-white border-sky-600 shadow-md transform scale-102 font-bold'
+                                : 'bg-white hover:bg-sky-50 border-slate-200 text-slate-700 hover:border-sky-300 shadow-sm'
+                        }`;
+
+                        card.onclick = () => {
+                            if (isUnlocked) {
+                                sound.playTick();
+                                state.selectedCourse = course.id;
+                                saveState();
+                                startGame();
+                            } else {
+                                sound.playLock();
+                                showMessage("このコースはまだ鍵がかかっています。コースを3回以上プレイして解放しよう！");
+                            }
+                        };
+
+                        let badgeHtml = '';
+                        if (!isUnlocked) {
+                            badgeHtml = '<span class="text-slate-400 font-bold whitespace-nowrap"><i class="fa-solid fa-lock mr-0.5"></i>未解放</span>';
+                        } else if (playCount < 3) {
+                            badgeHtml = `<span class="${isSelected ? 'text-sky-100' : 'text-indigo-500'} font-bold whitespace-nowrap"><i class="fa-solid fa-gamepad mr-0.5"></i>${playCount}/3回</span>`;
+                        } else {
+                            badgeHtml = `<span class="${isSelected ? 'text-sky-100' : 'text-amber-500'} font-bold whitespace-nowrap"><i class="fa-solid fa-crown mr-0.5"></i>${highScore}</span>`;
+                        }
+
+                        card.innerHTML = `
+                            <span class="text-xs sm:text-sm font-extrabold truncate mr-1.5 flex-1 text-left leading-tight">
+                                ${isUnlocked ? renderRubyTitle(course.name) : '？？？？？'}
+                            </span>
+                            <span class="flex-shrink-0 text-[10px] sm:text-xs leading-none">
+                                ${badgeHtml}
+                            </span>
+                        `;
+                        grid.appendChild(card);
+                    });
+
+                    section.appendChild(grid);
+                    container.appendChild(section);
+                });
+            } else {
+                const allCourses = [];
+                COURSE_CATEGORIES.forEach(cat => cat.courses.forEach(c => allCourses.push(c)));
+                const unlockedCoursesList = allCourses.filter(course => state.unlockedCourses.includes(course.id));
+
+                const grid = document.createElement('div');
+                grid.className = 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2 sm:gap-3';
+
+                unlockedCoursesList.forEach(course => {
+                    const isSelected = state.selectedCourse === course.id;
+                    const highScore = state.highScores[course.id] || 0;
+                    const playCount = state.coursePlayCounts[course.id] || 0;
+
+                    const card = document.createElement('div');
+                    card.dataset.courseId = course.id;
+                    card.className = `px-2.5 py-1 rounded-xl border transition cursor-pointer flex items-center justify-between min-h-[28px] sm:min-h-[32px] ${
+                        isSelected
+                            ? 'bg-sky-500 text-white border-sky-600 shadow-md transform scale-102 font-bold'
+                            : 'bg-white hover:bg-sky-50 border-slate-200 text-slate-700 hover:border-sky-300 shadow-sm'
+                    }`;
+
+                    card.onclick = () => {
+                        sound.playTick();
+                        state.selectedCourse = course.id;
+                        saveState();
+                        startGame();
+                    };
+
+                    let badgeHtml = playCount < 3
+                        ? `<span class="${isSelected ? 'text-sky-100' : 'text-indigo-500'} font-bold whitespace-nowrap"><i class="fa-solid fa-gamepad mr-0.5"></i>${playCount}/3回</span>`
+                        : `<span class="${isSelected ? 'text-sky-100' : 'text-amber-500'} font-bold whitespace-nowrap"><i class="fa-solid fa-crown mr-0.5"></i>${highScore}</span>`;
+
+                    card.innerHTML = `
+                        <span class="text-xs sm:text-sm font-extrabold truncate mr-1.5 flex-1 text-left leading-tight">
+                            ${renderRubyTitle(course.name)}
+                        </span>
+                        <span class="flex-shrink-0 text-[10px] sm:text-xs leading-none">
+                            ${badgeHtml}
+                        </span>
+                    `;
+                    grid.appendChild(card);
+                });
+
+                container.appendChild(grid);
+            }
+        }
+
+        // ⌨️ 【修正】キーボードに「 - 」「 , 」「 . 」を追加して指ガイドと完全連動
+        function renderKeyboard() {
+            const rows = [
+                ['Q','W','E','R','T','Y','U','I','O','P','-'],
+                ['A','S','D','F','G','H','J','K','L'],
+                ['Z','X','C','V','B','N','M',',','.']
+            ];
+
+            rows.forEach((row, idx) => {
+                const rowEl = document.getElementById(`kbd-row-${idx + 1}`);
+                if (!rowEl) return;
+                rowEl.innerHTML = '';
+
+                row.forEach(char => {
+                    let displayChar = char;
+                    if (char >= 'A' && char <= 'Z') {
+                        displayChar = state.keyboardCase === 'uppercase' ? char.toUpperCase() : char.toLowerCase();
+                    }
+                    const keyCap = document.createElement('div');
+                    keyCap.dataset.key = char.toLowerCase();
+                    const fInfo = FINGER_MAP[char.toLowerCase()];
+                    const fDotColor = fInfo ? fInfo.color : '#cbd5e1';
+
+                    keyCap.className = 'key-cap bg-slate-100 border border-slate-300 rounded-lg py-1.5 sm:py-2 px-1.5 sm:px-2 min-w-[24px] sm:min-w-[34px] text-center font-extrabold text-xs sm:text-base text-slate-700 shadow-sm transition flex flex-col items-center justify-between';
+                    keyCap.innerHTML = `
+                        <span>${displayChar}</span>
+                        <span class="w-2.5 sm:w-3.5 h-1 rounded-full mt-0.5 opacity-75" style="background-color: ${fDotColor}"></span>
+                    `;
+                    rowEl.appendChild(keyCap);
+                });
+            });
+        }
+
+        function highlightTargetKey(char) {
+            // Reset all keycaps
+            document.querySelectorAll('.key-cap').forEach(k => {
+                k.classList.remove('active');
+                k.style.backgroundColor = '';
+                k.style.boxShadow = '';
+            });
+
+            // Reset finger pills
+            document.querySelectorAll('.finger-pill').forEach(p => {
+                p.classList.remove('opacity-100', 'scale-110', 'ring-2', 'ring-offset-1', 'shadow-md');
+                p.classList.add('opacity-40');
+            });
+
+            const guideText = document.getElementById('finger-guide-text');
+
+            if (!char) {
+                if (guideText) guideText.innerHTML = '<span class="text-slate-500 font-bold">準備完了！</span>';
+                return;
+            }
+
+            const lower = char.toLowerCase();
+            const finger = FINGER_MAP[lower];
+
+            if (finger) {
+                // Highlight active finger pill in bar
+                const pill = document.getElementById(`finger-pill-${finger.id}`);
+                if (pill) {
+                    pill.classList.remove('opacity-40');
+                    pill.classList.add('opacity-100', 'scale-110', 'ring-2', 'ring-offset-1', 'shadow-md');
+                }
+
+                // Update Guide Text Banner
+                if (guideText) {
+                    guideText.innerHTML = `
+                        <span class="px-2.5 py-0.5 rounded-lg text-white font-black shadow-sm ${finger.bg} inline-flex items-center gap-1 animate-pulse">
+                            👉 ${finger.name} 【 ${char.toUpperCase()} 】
+                        </span>
+                    `;
+                }
+            } else if (guideText) {
+                guideText.innerHTML = `<span class="text-indigo-600 font-black">【 ${char.toUpperCase()} 】 をおそう！</span>`;
+            }
+
+            const target = document.querySelector(`.key-cap[data-key="${lower}"]`);
+            if (target) {
+                target.classList.add('active');
+                if (finger) {
+                    target.style.backgroundColor = finger.color;
+                    target.style.boxShadow = `0 0 12px ${finger.color}88`;
+                }
+            }
+        }
+
+        function buildKanaNodes(kanaText) {
+            const nodes = [];
+            let i = 0;
+            while (i < kanaText.length) {
+                const char = kanaText[i];
+                const nextChar = kanaText[i + 1] || '';
+
+                if (char === 'っ' && nextChar && KANA_ROMAJI_MAP[nextChar]) {
+                    const nextOpts = getRomajiOptions(nextChar, state.romajiStyle) || KANA_ROMAJI_MAP[nextChar];
+                    const doubleOpts = nextOpts.map(opt => opt[0] + opt);
+                    const standaloneSokuon = KANA_ROMAJI_MAP['っ'];
+                    nodes.push({
+                        kana: 'っ' + nextChar,
+                        options: [...doubleOpts, ...standaloneSokuon.map(s => s + nextOpts[0])],
+                        userPos: 0,
+                        matchedOpt: null
+                    });
+                    i += 2;
+                    continue;
+                }
+
+                const combo = char + nextChar;
+                if (KANA_ROMAJI_MAP[combo]) {
+                    const opts = getRomajiOptions(combo, state.romajiStyle) || KANA_ROMAJI_MAP[combo];
+                    nodes.push({
+                        kana: combo,
+                        options: [...opts],
+                        userPos: 0,
+                        matchedOpt: null
+                    });
+                    i += 2;
+                    continue;
+                }
+
+                if (KANA_ROMAJI_MAP[char]) {
+                    const opts = getRomajiOptions(char, state.romajiStyle) || KANA_ROMAJI_MAP[char];
+                    nodes.push({
+                        kana: char,
+                        options: [...opts],
+                        userPos: 0,
+                        matchedOpt: null
+                    });
+                    i += 1;
+                    continue;
+                }
+
+                nodes.push({
+                    kana: char,
+                    options: [char.toLowerCase()],
+                    userPos: 0,
+                    matchedOpt: null
+                });
+                i += 1;
+            }
+            return nodes;
+        }
+
+        function updateRomajiDisplay() {
+            if (!game.nodes || game.nodes.length === 0) return;
+
+            let doneText = '';
+            let nextText = '';
+            let todoText = '';
+
+            for (let idx = 0; idx < game.nodes.length; idx++) {
+                const node = game.nodes[idx];
+                const activeOpt = node.matchedOpt || node.options[0];
+
+                if (idx < game.nodeIndex) {
+                    doneText += activeOpt;
+                } else if (idx === game.nodeIndex) {
+                    doneText += activeOpt.substring(0, node.userPos);
+                    nextText = activeOpt.charAt(node.userPos);
+                    todoText += activeOpt.substring(node.userPos + 1);
+                } else {
+                    todoText += activeOpt;
+                }
+            }
+
+            document.getElementById('romaji-done').textContent = doneText;
+            document.getElementById('romaji-next').textContent = nextText;
+            document.getElementById('romaji-todo').textContent = todoText;
+
+            highlightTargetKey(nextText);
+        }
+
+        function nextWord() {
+            if (game.wordIndex >= game.words.length) {
+                game.words = [...game.words].sort(() => Math.random() - 0.5);
+                game.wordIndex = 0;
+            }
+
+            game.currWord = game.words[game.wordIndex++];
+            const kanji = game.currWord[0];
+            const ruby = game.currWord[1];
+            const typingTarget = game.currWord[2] || game.currWord[1];
+
+            document.getElementById('target-display').innerHTML = state.rubyOn ? `<ruby>${kanji}<rt>${ruby}</rt></ruby>` : kanji;
+
+            game.nodes = buildKanaNodes(typingTarget);
+            game.nodeIndex = 0;
+
+            updateRomajiDisplay();
+        }
+
+        function startGame() {
+            sound.init();
+            sound.stopBgm();
+            sound.playStart();
+
+            document.getElementById('result-modal').classList.add('hidden');
+            document.getElementById('unlock-ceremony-modal').classList.add('hidden');
+            document.getElementById('settings-modal').classList.add('hidden');
+            document.getElementById('stats-modal').classList.add('hidden');
+
+            const timerBox = document.getElementById('timer-box');
+            timerBox.className = 'text-sky-600 bg-sky-50 px-2.5 py-1 rounded-lg border border-sky-200 transition-colors';
+
+            game.courseId = state.selectedCourse;
+            const courseWords = getCourseWords(state.selectedCourse);
+            game.words = [...courseWords].sort(() => Math.random() - 0.5);
+            game.wordIndex = 0;
+            game.score = 0;
+            game.timer = state.selectedTime;
+            game.correctCount = 0;
+            game.missCount = 0;
+            game.startTime = Date.now();
+            game.active = false;
+
+            document.getElementById('game-score').textContent = '0';
+            document.getElementById('game-timer').textContent = game.timer;
+
+            let courseObj = null;
+            COURSE_CATEGORIES.forEach(cat => cat.courses.forEach(c => {
+                if (c.id === state.selectedCourse) courseObj = c;
+            }));
+            document.getElementById('playing-course-title').innerHTML = courseObj ? renderRubyTitle(courseObj.name) : 'タイピング';
+
+            const modal = document.getElementById('countdown-modal');
+            const cdText = document.getElementById('countdown-text');
+            modal.classList.remove('hidden');
+
+            let count = 3;
+            cdText.textContent = count;
+
+            if (game.timerInterval) clearInterval(game.timerInterval);
+
+            const cdInterval = setInterval(() => {
+                count--;
+                if (count > 0) {
+                    sound.playTick();
+                    cdText.textContent = count;
+                } else if (count === 0) {
+                    sound.playStart();
+                    cdText.textContent = 'GO!';
+                } else {
+                    clearInterval(cdInterval);
+                    modal.classList.add('hidden');
+
+                    document.getElementById('top-screen').classList.add('hidden');
+                    document.getElementById('play-screen').classList.remove('hidden');
+
+                    game.active = true;
+                    sound.startBgm(); // 🎵 Start 8-bit chiptune BGM
+                    nextWord();
+
+                    if (game.timerInterval) clearInterval(game.timerInterval);
+                    game.timerInterval = setInterval(() => {
+                        game.timer--;
+                        document.getElementById('game-timer').textContent = game.timer;
+
+                        // ⚡ 残り10秒 ドキドキテンポアップ演出！
+                        if (game.timer <= 10 && game.timer > 0) {
+                            sound.setBgmSpeed(true);
+                            timerBox.className = 'text-rose-600 bg-rose-100 px-2.5 py-1 rounded-lg border border-rose-300 transition-colors animate-pulse';
+                        }
+
+                        if (game.timer <= 0) {
+                            endGame();
+                        }
+                    }, 1000);
+                }
+            }, 800);
+        }
+
+        function handleKeyPress(e) {
+            if (!game.active || !game.nodes || game.nodeIndex >= game.nodes.length) return;
+
+            const key = e.key.toLowerCase();
+            if (key.length !== 1 || key < 'a' || key > 'z') {
+                if (key !== '-' && key !== ',' && key !== '.' && key !== '!' && key !== '?') return;
+            }
+
+            const currentNode = game.nodes[game.nodeIndex];
+            const currentTyped = (currentNode.matchedOpt || currentNode.options[0]).substring(0, currentNode.userPos);
+            const candidateTyped = currentTyped + key;
+
+            const validOpt = currentNode.options.find(opt => opt.startsWith(candidateTyped));
+
+            if (validOpt) {
+                sound.playType();
+                // 1 Key = +1 Point
+                game.score += 1;
+                game.correctCount++;
+                document.getElementById('game-score').textContent = game.score;
+
+                currentNode.matchedOpt = validOpt;
+                currentNode.userPos += 1;
+
+                if (currentNode.userPos >= validOpt.length) {
+                    game.nodeIndex += 1;
+                    if (game.nodeIndex >= game.nodes.length) {
+                        sound.playPingPong();
+                        // 1 Word Complete = +10 Points
+                        game.score += 10;
+                        document.getElementById('game-score').textContent = game.score;
+
+                        nextWord();
+                        return;
+                    }
+                }
+
+                updateRomajiDisplay();
+            } else {
+                sound.playMiss();
+                game.missCount++;
+
+                const expectedNext = (currentNode.matchedOpt || currentNode.options[0]).charAt(currentNode.userPos);
+                if (expectedNext) {
+                    state.missedKeyCounts[expectedNext] = (state.missedKeyCounts[expectedNext] || 0) + 1;
+                }
+
+                const display = document.getElementById('target-display');
+                display.classList.add('animate-bounce');
+                setTimeout(() => display.classList.remove('animate-bounce'), 300);
+            }
+        }
+
+        function endGame() {
+            if (game.timerInterval) clearInterval(game.timerInterval);
+            game.active = false;
+            sound.stopBgm(); // 🎵 Stop BGM
+
+            const elapsedSec = Math.max((Date.now() - game.startTime) / 1000, 1);
+            const elapsedMin = elapsedSec / 60;
+            const wpm = Math.round(game.correctCount / elapsedMin);
+            const totalTyped = game.correctCount + game.missCount;
+            const accuracy = totalTyped > 0 ? Math.round((game.correctCount / totalTyped) * 100) : 100;
+
+            const courseId = game.courseId || state.selectedCourse;
+
+            state.totalScore = (state.totalScore || 0) + game.score;
+            state.coursePlayCounts[courseId] = (state.coursePlayCounts[courseId] || 0) + 1;
+            state.courseTotalScores[courseId] = (state.courseTotalScores[courseId] || 0) + game.score;
+
+            if (!state.courseMaxWpm[courseId] || wpm > state.courseMaxWpm[courseId]) {
+                state.courseMaxWpm[courseId] = wpm;
+            }
+
+            const prevHighScore = state.highScores[courseId] || 0;
+            let isNewRecord = false;
+            if (game.score > prevHighScore) {
+                state.highScores[courseId] = game.score;
+                isNewRecord = true;
+            }
+
+            saveState();
+            updateHeaderStats();
+            renderCategories();
+
+            document.getElementById('res-score').textContent = `${game.score} pt`;
+            document.getElementById('res-accuracy').textContent = `${accuracy}%`;
+            document.getElementById('res-wpm').textContent = `${wpm} キー/分`;
+            document.getElementById('res-correct').textContent = game.correctCount;
+            document.getElementById('res-miss').textContent = game.missCount;
+
+            const newRecBadge = document.getElementById('new-record-badge');
+            if (isNewRecord) {
+                newRecBadge.classList.remove('hidden');
+            } else {
+                newRecBadge.classList.add('hidden');
+            }
+
+            sound.playFanfare();
+            try {
+                confetti({ particleCount: 100, spread: 70, origin: { y: 0.6 } });
+            } catch(e) {}
+
+            document.getElementById('result-modal').classList.remove('hidden');
+            checkAndTriggerUnlockCeremony();
+        }
+
+        function exitToTop() {
+            if (game.timerInterval) clearInterval(game.timerInterval);
+            game.active = false;
+            sound.stopBgm(); // 🎵 Stop BGM
+
+            document.getElementById('play-screen').classList.add('hidden');
+            document.getElementById('top-screen').classList.remove('hidden');
+            document.getElementById('result-modal').classList.add('hidden');
+
+            updateHeaderStats();
+            renderCategories();
+        }
+
+        function renderStatsModal(sortBy = 'score') {
+            document.querySelectorAll('#stats-sort-group .sort-btn').forEach(b => {
+                if (b.dataset.sort === sortBy) {
+                    b.className = 'sort-btn px-2.5 py-1 rounded-xl transition bg-amber-500 text-white font-black';
+                } else {
+                    b.className = 'sort-btn px-2.5 py-1 rounded-xl transition bg-white text-slate-600 border border-slate-300';
+                }
+            });
+
+            const missedContainer = document.getElementById('missed-keys-container');
+            missedContainer.innerHTML = '';
+
+            const missedArray = Object.entries(state.missedKeyCounts || {}).sort((a, b) => b[1] - a[1]).slice(0, 5);
+            if (missedArray.length === 0) {
+                missedContainer.innerHTML = '<span class="text-xs text-slate-400 font-bold">まだミスの記録はありません。素晴らしい！</span>';
+            } else {
+                missedArray.forEach(([key, count], idx) => {
+                    const chip = document.createElement('span');
+                    chip.className = 'px-2.5 py-1 bg-white border border-rose-300 text-rose-700 font-black rounded-lg text-xs shadow-sm flex items-center gap-1';
+                    chip.innerHTML = `<span class="bg-rose-500 text-white rounded-md w-4 h-4 flex items-center justify-center text-[10px]">${idx + 1}</span> <span class="font-mono text-sm">${key.toUpperCase()}</span> (${count}回)`;
+                    missedContainer.appendChild(chip);
+                });
+            }
+
+            const listContainer = document.getElementById('stats-list-container');
+            listContainer.innerHTML = '';
+
+            const allCourses = [];
+            COURSE_CATEGORIES.forEach(cat => cat.courses.forEach(c => allCourses.push(c)));
+
+            const unlockedCoursesList = allCourses.filter(course => state.unlockedCourses && state.unlockedCourses.includes(course.id));
+
+            if (unlockedCoursesList.length === 0) {
+                listContainer.innerHTML = '<div class="text-center py-6 text-xs text-slate-400 font-bold">解放済みのコースがありません</div>';
+                return;
+            }
+
+            unlockedCoursesList.sort((a, b) => {
+                if (sortBy === 'score') {
+                    return (state.highScores[b.id] || 0) - (state.highScores[a.id] || 0);
+                } else if (sortBy === 'totalScore') {
+                    return (state.courseTotalScores[b.id] || 0) - (state.courseTotalScores[a.id] || 0);
+                } else if (sortBy === 'wpm') {
+                    return (state.courseMaxWpm[b.id] || 0) - (state.courseMaxWpm[a.id] || 0);
+                }
+                return 0;
+            });
+
+            unlockedCoursesList.forEach(course => {
+                const highScore = state.highScores[course.id] || 0;
+                const playCount = state.coursePlayCounts[course.id] || 0;
+                const maxWpm = state.courseMaxWpm[course.id] || 0;
+
+                const card = document.createElement('div');
+                card.className = 'bg-white p-2.5 rounded-xl border border-slate-200 shadow-sm flex items-center justify-between text-xs sm:text-sm font-bold text-slate-700 h-12';
+                card.innerHTML = `
+                    <div class="flex items-center gap-2 truncate max-w-[180px] sm:max-w-xs">
+                        <i class="fa-solid fa-circle-check text-emerald-500"></i>
+                        <span class="truncate">${renderRubyTitle(course.name)}</span>
+                    </div>
+                    <div class="flex items-center gap-3 text-right">
+                        <div>
+                            <span class="text-[10px] text-slate-400 block">最高</span>
+                            <span class="text-amber-600 font-black">${highScore} pt</span>
+                        </div>
+                        <div>
+                            <span class="text-[10px] text-slate-400 block">速度</span>
+                            <span class="text-indigo-600 font-black">${maxWpm} キー/分</span>
+                        </div>
+                        <div>
+                            <span class="text-[10px] text-slate-400 block">回数</span>
+                            <span class="text-slate-600 font-black">${playCount} 回</span>
+                        </div>
+                    </div>
+                `;
+                listContainer.appendChild(card);
+            });
+        }
+
+        function checkAndTriggerUnlockCeremony() {
+            const allCourses = [];
+            COURSE_CATEGORIES.forEach(cat => cat.courses.forEach(c => allCourses.push(c)));
+
+            const lockedCourses = allCourses.filter(c => !state.unlockedCourses.includes(c.id));
+            if (lockedCourses.length === 0) return;
+
+            const allUnlockedPlayedThrice = state.unlockedCourses.every(id => (state.coursePlayCounts[id] || 0) >= 3);
+
+            if (allUnlockedPlayedThrice) {
+                const modal = document.getElementById('unlock-ceremony-modal');
+                const titleEl = document.getElementById('roulette-course-title');
+                const startBtn = document.getElementById('start-roulette-btn');
+
+                modal.classList.remove('hidden');
+
+                startBtn.onclick = () => {
+                    sound.playDrumroll(2500);
+                    startBtn.disabled = true;
+
+                    let count = 0;
+                    const spin = setInterval(() => {
+                        sound.playTick();
+                        const randomCourse = lockedCourses[Math.floor(Math.random() * lockedCourses.length)];
+                        titleEl.innerHTML = renderRubyTitle(randomCourse.name);
+                        count++;
+
+                        if (count >= 20) {
+                            clearInterval(spin);
+                            const selected = lockedCourses[Math.floor(Math.random() * lockedCourses.length)];
+                            if (!state.unlockedCourses.includes(selected.id)) {
+                                state.unlockedCourses.push(selected.id);
+                            }
+                            saveState();
+
+                            titleEl.innerHTML = `<span class="text-emerald-600 font-black">✨ 解放！ ${renderRubyTitle(selected.name)} ✨</span>`;
+                            sound.playFanfare();
+                            try { confetti({ particleCount: 150, spread: 90, origin: { y: 0.5 } }); } catch(e){}
+
+                            setTimeout(() => {
+                                modal.classList.add('hidden');
+                                startBtn.disabled = false;
+                                updateHeaderStats();
+                                renderCategories();
+                            }, 2500);
+                        }
+                    }, 100);
+                };
+            }
+        }
+
+        function setupSettingsModalUI() {
+            const soundGroup = document.getElementById('sound-mode-group');
+            const bgmBtn = document.getElementById('modal-bgm-btn');
+            const rubyBtn = document.getElementById('modal-ruby-btn');
+
+            const updateModalStateUI = () => {
+                if (soundGroup) {
+                    soundGroup.querySelectorAll('.sound-btn').forEach(btn => {
+                        if (btn.dataset.sound === (state.soundMode || '1')) {
+                            btn.className = 'sound-btn px-2 py-1.5 rounded-lg bg-sky-500 text-white font-black shadow-sm border border-sky-500 text-xs';
+                        } else {
+                            btn.className = 'sound-btn px-2 py-1.5 rounded-lg bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 font-bold text-xs';
+                        }
+                    });
+                }
+
+                if (bgmBtn) {
+                    if (state.bgmOn) {
+                        bgmBtn.textContent = 'ON';
+                        bgmBtn.className = 'px-4 py-1 rounded-lg text-white font-black bg-pink-500 hover:bg-pink-600 transition shadow-sm text-xs';
+                    } else {
+                        bgmBtn.textContent = 'OFF';
+                        bgmBtn.className = 'px-4 py-1 rounded-lg text-slate-600 font-bold bg-slate-200 hover:bg-slate-300 transition text-xs';
+                    }
+                }
+
+                if (state.rubyOn) {
+                    rubyBtn.textContent = 'ON';
+                    rubyBtn.className = 'px-4 py-1 rounded-lg text-white font-black bg-indigo-500 hover:bg-indigo-600 transition shadow-sm text-xs';
+                } else {
+                    rubyBtn.textContent = 'OFF';
+                    rubyBtn.className = 'px-4 py-1 rounded-lg text-slate-600 font-bold bg-slate-200 hover:bg-slate-300 transition text-xs';
+                }
+
+                const ingameRubyState = document.getElementById('ingame-ruby-state');
+                if (ingameRubyState) {
+                    ingameRubyState.textContent = state.rubyOn ? 'ON' : 'OFF';
+                }
+
+                document.querySelectorAll('#romaji-style-group .romaji-btn').forEach(btn => {
+                    if (btn.dataset.style === (state.romajiStyle || 'kunrei')) {
+                        btn.className = 'romaji-btn px-2 py-1.5 rounded-lg bg-emerald-500 text-white font-black shadow-sm border border-emerald-500';
+                    } else {
+                        btn.className = 'romaji-btn px-2 py-1.5 rounded-lg bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 font-bold';
+                    }
+                });
+
+                document.querySelectorAll('#keyboard-case-group .case-btn').forEach(btn => {
+                    if (btn.dataset.case === (state.keyboardCase || 'lowercase')) {
+                        btn.className = 'case-btn px-2 py-1.5 rounded-lg bg-purple-500 text-white font-black shadow-sm border border-purple-500';
+                    } else {
+                        btn.className = 'case-btn px-2 py-1.5 rounded-lg bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 font-bold';
+                    }
+                });
+
+                document.querySelectorAll('#time-selector-group .time-btn').forEach(btn => {
+                    const t = parseInt(btn.dataset.time, 10);
+                    if (t === state.selectedTime) {
+                        btn.className = 'time-btn px-2 py-1.5 rounded-lg bg-sky-500 text-white font-black shadow-sm border border-sky-500';
+                    } else {
+                        btn.className = 'time-btn px-2 py-1.5 rounded-lg bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 font-bold';
+                    }
+                });
+            };
+
+            if (soundGroup) {
+                soundGroup.querySelectorAll('.sound-btn').forEach(btn => {
+                    btn.onclick = () => {
+                        state.soundMode = btn.dataset.sound;
+                        sound.soundMode = state.soundMode;
+                        if (state.soundMode === 'OFF') {
+                            sound.stopBgm();
+                        }
+                        if (state.soundMode !== 'OFF') sound.playType();
+                        saveState();
+                        updateModalStateUI();
+                    };
+                });
+            }
+
+            if (bgmBtn) {
+                bgmBtn.onclick = () => {
+                    state.bgmOn = !state.bgmOn;
+                    sound.bgmOn = state.bgmOn;
+                    if (!state.bgmOn) {
+                        sound.stopBgm();
+                    } else if (game.active) {
+                        sound.startBgm();
+                    }
+                    sound.playTick();
+                    saveState();
+                    updateModalStateUI();
+                };
+            }
+
+            rubyBtn.onclick = () => {
+                state.rubyOn = !state.rubyOn;
+                sound.playTick();
+                saveState();
+                updateModalStateUI();
+                renderCategories();
+            };
+
+            document.querySelectorAll('#romaji-style-group .romaji-btn').forEach(btn => {
+                btn.onclick = () => {
+                    sound.playTick();
+                    state.romajiStyle = btn.dataset.style;
+                    saveState();
+                    updateModalStateUI();
+                };
+            });
+
+            document.querySelectorAll('#keyboard-case-group .case-btn').forEach(btn => {
+                btn.onclick = () => {
+                    sound.playTick();
+                    state.keyboardCase = btn.dataset.case;
+                    saveState();
+                    renderKeyboard();
+                    updateModalStateUI();
+                };
+            });
+
+            document.querySelectorAll('#time-selector-group .time-btn').forEach(btn => {
+                btn.onclick = () => {
+                    sound.playTick();
+                    state.selectedTime = parseInt(btn.dataset.time, 10);
+                    saveState();
+                    updateModalStateUI();
+                };
+            });
+
+            document.getElementById('open-settings-btn').onclick = () => {
+                sound.playTick();
+                updateModalStateUI();
+                document.getElementById('settings-modal').classList.remove('hidden');
+            };
+
+            document.getElementById('close-settings-btn').onclick = () => {
+                sound.playTick();
+                document.getElementById('settings-modal').classList.add('hidden');
+            };
+
+            const ingameRubyBtn = document.getElementById('ingame-ruby-btn');
+            if (ingameRubyBtn) {
+                ingameRubyBtn.onclick = () => {
+                    state.rubyOn = !state.rubyOn;
+                    sound.playTick();
+                    saveState();
+                    updateModalStateUI();
+
+                    let courseObj = null;
+                    COURSE_CATEGORIES.forEach(cat => cat.courses.forEach(c => {
+                        if (c.id === state.selectedCourse) courseObj = c;
+                    }));
+                    document.getElementById('playing-course-title').innerHTML = courseObj ? renderRubyTitle(courseObj.name) : 'タイピング';
+
+                    if (game.currWord) {
+                        const kanji = game.currWord[0];
+                        const ruby = game.currWord[1];
+                        document.getElementById('target-display').innerHTML = state.rubyOn ? `<ruby>${kanji}<rt>${ruby}</rt></ruby>` : kanji;
+                    }
+                };
+            }
+        }
+
+        function mainInit() {
+            loadState();
+            renderKeyboard();
+            updateHeaderStats();
+            renderDailyMessage();
+            renderCategories();
+            setupSettingsModalUI();
+
+            document.getElementById('random-start-btn').onclick = () => {
+                if (!state.unlockedCourses || state.unlockedCourses.length === 0) return;
+                sound.init();
+                sound.playDrumroll(1500);
+
+                let spinCount = 0;
+                const spinInterval = setInterval(() => {
+                    sound.playTick();
+                    const randomId = state.unlockedCourses[Math.floor(Math.random() * state.unlockedCourses.length)];
+                    state.selectedCourse = randomId;
+                    renderCategories();
+                    
+                    const targetBtn = document.querySelector(`[data-course-id="${randomId}"]`);
+                    if (targetBtn) {
+                        targetBtn.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+                    }
+
+                    spinCount++;
+                    if (spinCount >= 15) {
+                        clearInterval(spinInterval);
+                        sound.playFanfare();
+                        saveState();
+                        setTimeout(() => startGame(), 400);
+                    }
+                }, 90);
+            };
+
+            document.getElementById('view-toggle-btn').onclick = () => {
+                sound.playTick();
+                state.viewMode = state.viewMode === 'categories' ? 'consolidated' : 'categories';
+                saveState();
+                renderCategories();
+            };
+
+            document.getElementById('open-stats-btn').onclick = () => {
+                sound.playTick();
+                renderStatsModal('score');
+                document.getElementById('stats-modal').classList.remove('hidden');
+            };
+
+            document.getElementById('close-stats-btn').onclick = () => {
+                sound.playTick();
+                document.getElementById('stats-modal').classList.add('hidden');
+            };
+
+            document.querySelectorAll('#stats-sort-group .sort-btn').forEach(btn => {
+                btn.onclick = () => {
+                    sound.playTick();
+                    renderStatsModal(btn.dataset.sort);
+                };
+            });
+
+            document.getElementById('exit-game-btn').onclick = () => exitToTop();
+            document.getElementById('res-retry-btn').onclick = () => {
+                document.getElementById('result-modal').classList.add('hidden');
+                startGame();
+            };
+            document.getElementById('res-return-btn').onclick = () => exitToTop();
+
+            window.addEventListener('keydown', (e) => {
+                if (game.active) {
+                    handleKeyPress(e);
+                } else if (!document.getElementById('top-screen').classList.contains('hidden') && 
+                           document.getElementById('settings-modal').classList.contains('hidden') && 
+                           document.getElementById('stats-modal').classList.contains('hidden') && 
+                           document.getElementById('unlock-ceremony-modal').classList.contains('hidden') && 
+                           e.key === ' ') {
+                    e.preventDefault();
+                    startGame();
+                }
+            });
+
+            checkAndTriggerUnlockCeremony();
+        }
+
+        if (document.readyState === 'complete' || document.readyState === 'interactive') {
+            setTimeout(mainInit, 0);
+        } else {
+            window.addEventListener('DOMContentLoaded', mainInit);
+        }
+    </script>
+</body>
+</html>
