@@ -143,9 +143,6 @@
             </header>
 
             <div class="bg-white/90 backdrop-blur p-2.5 rounded-2xl shadow-sm border border-white mb-3 flex flex-wrap items-center justify-center gap-2 sm:gap-3">
-                <button id="start-game-btn" class="bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-600 hover:to-indigo-700 text-white font-extrabold text-base sm:text-lg px-8 py-2 rounded-2xl shadow-md hover:shadow-lg transition transform active:scale-95 flex items-center justify-center gap-2">
-                    <i class="fa-solid fa-play"></i>スタート！
-                </button>
                 <button id="random-start-btn" class="bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-xs sm:text-sm px-3.5 py-2 rounded-2xl border border-amber-300 transition active:scale-95 flex items-center gap-1.5">
                     <i class="fa-solid fa-dice text-amber-600"></i> おまかせ
                 </button>
@@ -1486,7 +1483,7 @@
                 sound.playTick();
                 state.selectedCourse = TOKKUN_COURSE_ID;
                 saveState();
-                renderCategories();
+                startGame();
             };
 
             const badgeHtml = playCount > 0
@@ -1666,7 +1663,7 @@
                                 sound.playTick();
                                 state.selectedCourse = course.id;
                                 saveState();
-                                renderCategories();
+                                startGame();
                             } else {
                                 sound.playLock();
                                 showMessage("このコースはまだ鍵がかかっています。コースを3回以上プレイして解放しよう！");
@@ -1721,7 +1718,7 @@
                         sound.playTick();
                         state.selectedCourse = course.id;
                         saveState();
-                        renderCategories();
+                        startGame();
                     };
 
                     let badgeHtml = playCount < 3
@@ -2018,6 +2015,17 @@
             }, 800);
         }
 
+        // 「ん」を n 1つで確定してよいか判定する（次のキーを次のかなの
+        // 先頭として処理し直す場合の可否）。
+        // 次のかなのローマ字が母音・y で始まる場合は、n 1つだと別の読みと
+        // あいまいになるため、nn が必要。な行の場合は n キー自体を次の
+        // かなの先頭として扱う分岐（processKeyInput 内）で処理する。
+        // それ以外（子音で始まる次のかな、または語末の「ん」）は n 1つでもよい。
+        function canFinishNWithSingleN(nextNode) {
+            if (!nextNode) return true; // 語末の「ん」
+            return nextNode.options.every(opt => !/^[aiueoyn]/.test(opt));
+        }
+
         function handleKeyPress(e) {
             if (!game.active || !game.nodes || game.nodeIndex >= game.nodes.length) return;
 
@@ -2026,9 +2034,36 @@
                 if (key !== '-' && key !== ',' && key !== '.' && key !== '!' && key !== '?') return;
             }
 
+            let pendingKey = key;
+            let guard = 0;
+            while (pendingKey !== null && guard++ < 5) {
+                pendingKey = processKeyInput(pendingKey);
+            }
+        }
+
+        // 1キーを処理する。現在の「ん」を n 1つで確定して次のかなへ進んだ
+        // 場合は、そのキーを次のかなの先頭として処理し直すためキーを返す。
+        // キーを消費（正解・ミス）したら null を返す。
+        function processKeyInput(key) {
             const currentNode = game.nodes[game.nodeIndex];
+            if (!currentNode) return null;
+
             const currentTyped = (currentNode.matchedOpt || currentNode.options[0]).substring(0, currentNode.userPos);
             const candidateTyped = currentTyped + key;
+
+            // 「ん」の後に な行 が来る場合、2つ目の n は「に」などの先頭と
+            // みなすのが正しい入力（例: こんにちは = ko + n + ni + chi + ha）。
+            // この場合「ん」は n 1つで確定し、押された n は次のかなで処理し直す。
+            const nextNode = game.nodes[game.nodeIndex + 1];
+            if (currentNode.kana === 'ん' && currentTyped === 'n' && key === 'n' &&
+                nextNode && nextNode.kana !== 'ん' &&
+                nextNode.options.every(opt => opt.startsWith('n'))) {
+                currentNode.matchedOpt = 'n';
+                if (!currentNode.hadMiss) recordNodeOk(currentNode);
+                game.nodeIndex += 1;
+                updateRomajiDisplay();
+                return key;
+            }
 
             const validOpt = currentNode.options.find(opt => opt.startsWith(candidateTyped));
 
@@ -2053,27 +2088,52 @@
 
                         recordWordComplete();
                         nextWord();
-                        return;
+                        return null;
                     }
                 }
 
                 updateRomajiDisplay();
-            } else {
-                sound.playMiss();
-                game.missCount++;
-                currentNode.hadMiss = true;
-                game.wordMissed = true;
-                recordNodeMiss(currentNode);
-
-                const expectedNext = (currentNode.matchedOpt || currentNode.options[0]).charAt(currentNode.userPos);
-                if (expectedNext) {
-                    state.missedKeyCounts[expectedNext] = (state.missedKeyCounts[expectedNext] || 0) + 1;
-                }
-
-                const display = document.getElementById('target-display');
-                display.classList.add('animate-bounce');
-                setTimeout(() => display.classList.remove('animate-bounce'), 300);
+                return null;
             }
+
+            // 現在のかなの中では続かないキーでも、入力済みの文字列自体が
+            // 完全な候補（例:「ん」の n）と一致し、あいまいにならない場合は、
+            // その候補でこのかなを確定し、このキーは次のかなで処理し直す。
+            if (currentNode.kana === 'ん' && currentTyped.length > 0 &&
+                currentNode.options.includes(currentTyped) &&
+                canFinishNWithSingleN(game.nodes[game.nodeIndex + 1])) {
+                currentNode.matchedOpt = currentTyped;
+                if (!currentNode.hadMiss) recordNodeOk(currentNode);
+                game.nodeIndex += 1;
+                if (game.nodeIndex >= game.nodes.length) {
+                    sound.playPingPong();
+                    // 1 Word Complete = +10 Points
+                    game.score += 10;
+                    document.getElementById('game-score').textContent = game.score;
+
+                    recordWordComplete();
+                    nextWord();
+                } else {
+                    updateRomajiDisplay();
+                }
+                return key;
+            }
+
+            sound.playMiss();
+            game.missCount++;
+            currentNode.hadMiss = true;
+            game.wordMissed = true;
+            recordNodeMiss(currentNode);
+
+            const expectedNext = (currentNode.matchedOpt || currentNode.options[0]).charAt(currentNode.userPos);
+            if (expectedNext) {
+                state.missedKeyCounts[expectedNext] = (state.missedKeyCounts[expectedNext] || 0) + 1;
+            }
+
+            const display = document.getElementById('target-display');
+            display.classList.add('animate-bounce');
+            setTimeout(() => display.classList.remove('animate-bounce'), 300);
+            return null;
         }
 
         function endGame() {
@@ -2474,8 +2534,6 @@
             renderDailyMessage();
             renderCategories();
             setupSettingsModalUI();
-
-            document.getElementById('start-game-btn').onclick = () => startGame();
 
             document.getElementById('random-start-btn').onclick = () => {
                 if (!state.unlockedCourses || state.unlockedCourses.length === 0) return;
