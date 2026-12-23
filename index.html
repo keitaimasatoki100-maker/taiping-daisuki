@@ -1244,7 +1244,7 @@
             trivia_quiz: [["豆知識","まめちしき"],["なるほど","なるほど"],["雑学王","ざつがくおう"],["クイズ","くいず"],["ひらめき","ひらめき"],["ナゾナゾ","なぞなぞ"],["常識","じょうしき"],["びっくり","びっくり"],["発見","はっけん"],["記録","きろく"]]
         };
 
-        const DEFAULT_UNLOCKED = ['aiueo', 'dakuon_handakuon', 'sokuon_youon'];
+        const DEFAULT_UNLOCKED = ['aiueo', 'dakuon_handakuon', 'sokuon_youon', 'kokugo'];
 
         function getCourseWords(courseId) {
             return WORD_DATA[courseId] || WORD_DATA['aiueo'];
@@ -1300,6 +1300,9 @@
             if (!Array.isArray(state.unlockedCourses) || state.unlockedCourses.length === 0) {
                 state.unlockedCourses = [...DEFAULT_UNLOCKED];
             }
+            DEFAULT_UNLOCKED.forEach(id => {
+                if (!state.unlockedCourses.includes(id)) state.unlockedCourses.push(id);
+            });
             if (!state.highScores || typeof state.highScores !== 'object') state.highScores = {};
             if (!state.coursePlayCounts || typeof state.coursePlayCounts !== 'object') state.coursePlayCounts = {};
             if (!state.courseTotalScores || typeof state.courseTotalScores !== 'object') state.courseTotalScores = {};
