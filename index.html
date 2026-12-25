@@ -404,6 +404,26 @@
         </div>
     </div>
 
+    <!-- EXIT CONFIRM MODAL (プレイ中の「もどる」確認) -->
+    <div id="exit-confirm-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl shadow-2xl border border-white max-w-sm w-full p-6 text-center relative overflow-hidden">
+            <div class="text-2xl font-black text-slate-800 mb-2">
+                ゲームを やめる？
+            </div>
+            <p class="text-sm font-bold text-slate-500 mb-5">
+                いまの スコアは のこらないよ
+            </p>
+            <div class="flex gap-3">
+                <button id="exit-confirm-quit-btn" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold py-2.5 rounded-xl transition">
+                    やめる
+                </button>
+                <button id="exit-confirm-continue-btn" class="flex-1 bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-600 hover:to-indigo-700 text-white font-extrabold py-2.5 rounded-xl shadow-md transition">
+                    つづける
+                </button>
+            </div>
+        </div>
+    </div>
+
     <script>
         let firebaseDb = null;
         let firebaseAuth = null;
@@ -1534,7 +1554,8 @@
             timerInterval: null,
             correctCount: 0,
             missCount: 0,
-            startTime: 0
+            startTime: 0,
+            paused: false
         };
 
         function loadState() {
@@ -1934,6 +1955,22 @@
             updateRomajiDisplay();
         }
 
+        function tickTimer() {
+            const timerBox = document.getElementById('timer-box');
+            game.timer--;
+            document.getElementById('game-timer').textContent = game.timer;
+
+            // ⚡ 残り10秒 ドキドキテンポアップ演出！
+            if (game.timer <= 10 && game.timer > 0) {
+                sound.setBgmSpeed(true);
+                timerBox.className = 'text-rose-600 bg-rose-100 px-2.5 py-1 rounded-lg border border-rose-300 transition-colors animate-pulse';
+            }
+
+            if (game.timer <= 0) {
+                endGame();
+            }
+        }
+
         function startGame() {
             sound.init();
             sound.stopBgm();
@@ -1943,6 +1980,7 @@
             document.getElementById('unlock-ceremony-modal').classList.add('hidden');
             document.getElementById('settings-modal').classList.add('hidden');
             document.getElementById('stats-modal').classList.add('hidden');
+            document.getElementById('exit-confirm-modal').classList.add('hidden');
 
             const timerBox = document.getElementById('timer-box');
             timerBox.className = 'text-sky-600 bg-sky-50 px-2.5 py-1 rounded-lg border border-sky-200 transition-colors';
@@ -1958,6 +1996,7 @@
             game.missCount = 0;
             game.startTime = Date.now();
             game.active = false;
+            game.paused = false;
 
             document.getElementById('game-score').textContent = '0';
             document.getElementById('game-timer').textContent = game.timer;
@@ -1997,20 +2036,7 @@
                     nextWord();
 
                     if (game.timerInterval) clearInterval(game.timerInterval);
-                    game.timerInterval = setInterval(() => {
-                        game.timer--;
-                        document.getElementById('game-timer').textContent = game.timer;
-
-                        // ⚡ 残り10秒 ドキドキテンポアップ演出！
-                        if (game.timer <= 10 && game.timer > 0) {
-                            sound.setBgmSpeed(true);
-                            timerBox.className = 'text-rose-600 bg-rose-100 px-2.5 py-1 rounded-lg border border-rose-300 transition-colors animate-pulse';
-                        }
-
-                        if (game.timer <= 0) {
-                            endGame();
-                        }
-                    }, 1000);
+                    game.timerInterval = setInterval(tickTimer, 1000);
                 }
             }, 800);
         }
@@ -2027,7 +2053,7 @@
         }
 
         function handleKeyPress(e) {
-            if (!game.active || !game.nodes || game.nodeIndex >= game.nodes.length) return;
+            if (!game.active || game.paused || !game.nodes || game.nodeIndex >= game.nodes.length) return;
 
             const key = e.key.toLowerCase();
             if (key.length !== 1 || key < 'a' || key > 'z') {
@@ -2218,14 +2244,48 @@
             checkAndTriggerUnlockCeremony();
         }
 
+        // プレイ中の「もどる」: 失うものがある時だけ確認を出す
+        function hasProgressToLose() {
+            return game.score > 0 || game.correctCount > 0 || game.missCount > 0 || game.wordIndex > 0;
+        }
+
+        function requestExitToTop() {
+            if (!hasProgressToLose()) {
+                exitToTop();
+                return;
+            }
+            // 確認が出ている間は、タイマーと入力を止める
+            game.paused = true;
+            if (game.timerInterval) {
+                clearInterval(game.timerInterval);
+                game.timerInterval = null;
+            }
+            document.getElementById('exit-confirm-modal').classList.remove('hidden');
+        }
+
+        function closeExitConfirm(resume) {
+            document.getElementById('exit-confirm-modal').classList.add('hidden');
+            game.paused = false;
+            if (!resume) {
+                exitToTop();
+                return;
+            }
+            if (game.active && !game.timerInterval) {
+                game.timerInterval = setInterval(tickTimer, 1000);
+            }
+        }
+
         function exitToTop() {
             if (game.timerInterval) clearInterval(game.timerInterval);
+            game.timerInterval = null;
             game.active = false;
+            game.paused = false;
             sound.stopBgm(); // 🎵 Stop BGM
 
             document.getElementById('play-screen').classList.add('hidden');
             document.getElementById('top-screen').classList.remove('hidden');
             document.getElementById('result-modal').classList.add('hidden');
+            document.getElementById('exit-confirm-modal').classList.add('hidden');
 
             updateHeaderStats();
             renderCategories();
@@ -2587,7 +2647,15 @@
                 };
             });
 
-            document.getElementById('exit-game-btn').onclick = () => exitToTop();
+            document.getElementById('exit-game-btn').onclick = () => requestExitToTop();
+            document.getElementById('exit-confirm-continue-btn').onclick = () => {
+                sound.playTick();
+                closeExitConfirm(true);
+            };
+            document.getElementById('exit-confirm-quit-btn').onclick = () => {
+                sound.playTick();
+                closeExitConfirm(false);
+            };
             document.getElementById('res-retry-btn').onclick = () => {
                 document.getElementById('result-modal').classList.add('hidden');
                 startGame();
